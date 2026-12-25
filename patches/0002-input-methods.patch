@@ -538,6 +538,122 @@ index b7aeb471e143..0f99c3b202fd 100644
  
      ImmUnlockIMC( himc );
  
+diff --git a/dlls/msctf/Makefile.in b/dlls/msctf/Makefile.in
+index db78811b6d99..7c50e6714952 100644
+--- a/dlls/msctf/Makefile.in
++++ b/dlls/msctf/Makefile.in
+@@ -1,5 +1,5 @@
+ MODULE    = msctf.dll
+-IMPORTS   = uuid ole32 oleaut32 user32 advapi32
++IMPORTS   = uuid ole32 oleaut32 user32 advapi32 imm32
+ 
+ VER_PRODUCTVERSION = 5,1,2600,3319
+ 
+diff --git a/dlls/msctf/context.c b/dlls/msctf/context.c
+index f8376f8cc9cd..1e0582df1b51 100644
+--- a/dlls/msctf/context.c
++++ b/dlls/msctf/context.c
+@@ -31,6 +31,7 @@
+ #include "winerror.h"
+ #include "objbase.h"
+ #include "olectl.h"
++#include "imm.h"
+ 
+ #include "msctf.h"
+ #include "msctf_internal.h"
+@@ -64,6 +65,7 @@ typedef struct tagContext {
+     ITfContextOwnerCompositionSink *pITfContextOwnerCompositionSink;
+ 
+     ITfEditSession* currentEditSession;
++    BOOL layoutChanged;
+ 
+     /* kept as separate lists to reduce unnecessary iterations */
+     struct list     pContextKeyEventSink;
+@@ -841,11 +843,69 @@ static HRESULT WINAPI TextStoreACPSink_OnSelectionChange(ITextStoreACPSink *ifac
+     return S_OK;
+ }
+ 
++static BOOL has_focus(Context *This)
++{
++    ITfDocumentMgr *focus = NULL;
++    ITfThreadMgr *mgr;
++
++    TF_GetThreadMgr(&mgr);
++    if (!mgr) return FALSE;
++    ITfThreadMgr_GetFocus(mgr, &focus);
++    ITfThreadMgr_Release(mgr);
++    if (!focus) return FALSE;
++    ITfDocumentMgr_Release(focus);
++    return focus == This->manager;
++}
++
++/* A text service would ask the text store where the caret is. The host's input method is not one,
++ * it gets positions through IMM32. */
++static void update_ime_position(Context *This)
++{
++    COMPOSITIONFORM composition = {.dwStyle = CFS_POINT};
++    CANDIDATEFORM candidate = {.dwStyle = CFS_EXCLUDE};
++    LOGFONTW font = {.lfCharSet = DEFAULT_CHARSET};
++    TS_SELECTION_ACP selection;
++    HWND hwnd = GetFocus();
++    TsViewCookie view;
++    BOOL clipped;
++    ULONG count;
++    RECT rect;
++    HIMC himc;
++    LONG pos;
++
++    if (!hwnd || !has_focus(This)) return;
++    if (ITextStoreACP2_GetSelection(This->pITextStoreACP, TS_DEFAULT_SELECTION, 1, &selection, &count) != S_OK || !count)
++        return;
++    pos = selection.style.ase == TS_AE_START ? selection.acpStart : selection.acpEnd;
++    /* Chromium passes 0 to OnLayoutChange, which is not its view. */
++    if (ITextStoreACP2_GetActiveView(This->pITextStoreACP, &view) != S_OK) return;
++    if (ITextStoreACP2_GetTextExt(This->pITextStoreACP, view, pos, pos, &rect, &clipped) != S_OK) return;
++    TRACE("(%p) hwnd %p, pos %ld, rect %s\n", This, hwnd, pos, wine_dbgstr_rect(&rect));
++
++    if (!(himc = ImmGetContext(hwnd))) return;
++    MapWindowPoints(0, hwnd, (POINT *)&rect, 2);
++    composition.ptCurrentPos.x = candidate.ptCurrentPos.x = rect.left;
++    composition.ptCurrentPos.y = candidate.ptCurrentPos.y = rect.top;
++    candidate.rcArea = rect;
++    font.lfHeight = rect.bottom - rect.top;
++    ImmSetCompositionFontW(himc, &font);
++    ImmSetCompositionWindow(himc, &composition);
++    ImmSetCandidateWindow(himc, &candidate);
++    ImmReleaseContext(hwnd, himc);
++}
++
+ static HRESULT WINAPI TextStoreACPSink_OnLayoutChange(ITextStoreACPSink *iface,
+     TsLayoutCode lcode, TsViewCookie vcView)
+ {
+     Context *This = impl_from_ITextStoreACPSink(iface);
+-    FIXME("STUB:(%p)\n",This);
++    HRESULT session;
++
++    TRACE("(%p) %d %#lx\n", This, lcode, vcView);
++
++    if (lcode == TS_LC_DESTROY || !This->pITextStoreACP) return S_OK;
++    This->layoutChanged = TRUE;
++    /* If the text store is locked, it grants the request later. */
++    ITextStoreACP2_RequestLock(This->pITextStoreACP, TS_LF_READ, &session);
+     return S_OK;
+ }
+ 
+@@ -890,6 +950,13 @@ static HRESULT WINAPI TextStoreACPSink_OnLockGranted(ITextStoreACPSink *iface,
+ 
+     TRACE("(%p) %lx\n",This, dwLockFlags);
+ 
++    if (This->layoutChanged)
++    {
++        This->layoutChanged = FALSE;
++        update_ime_position(This);
++        if (!This->currentEditSession) return S_OK;
++    }
++
+     if (!This->currentEditSession)
+     {
+         FIXME("OnLockGranted called for something other than an EditSession\n");
 diff --git a/dlls/user32/tests/input.c b/dlls/user32/tests/input.c
 index 7a352639a899..1d5ea3e0bee7 100644
 --- a/dlls/user32/tests/input.c

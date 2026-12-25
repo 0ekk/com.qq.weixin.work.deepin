@@ -1,6 +1,7 @@
 #!/bin/bash
 # Type Chinese into test windows and compare where Wine puts the input method with where the text is. Uses its own X server, D-Bus session, fcitx5 and prefix.
-# Usage: tests/ime.sh WINE COMPATIBLE_WEB WORK -- the unpacked Wine of a release, the client's compatible_web directory (patched), a work directory
+# Usage: tests/ime.sh WINE WEB WORK [NAMES] -- the unpacked Wine of a release, a directory with libcef.dll (the client's compatible_web, or the
+# newer engine that WeCom downloads to Tencent/WXWork/cef), a work directory, which tests to run, for example "web" (all by default)
 # Needs Xvfb, xdotool, dbus-run-session, fcitx5 with fcitx5-rime, clang and ld. Leaves pictures of the screen in WORK if ImageMagick is installed.
 set -euo pipefail
 ulimit -c 0
@@ -12,10 +13,12 @@ mkdir -p home/.config/fcitx5/conf run
 chmod 700 run
 [ -d web ] || cp -a --reflink=auto "$web" web
 
-for program in wine-imetest cef-imetest; do
-  clang --target=i686-windows-gnu -ffreestanding -fshort-wchar -O1 -w -c "$tests/$program.c" -o $program.o
-  ld -m i386pe -e _start --subsystem console $program.o -L "$wine/lib/wine/i386-windows" -limm32 -luser32 -lkernel32 -o $program.exe
-done
+build() {  # PROGRAM CPU EMULATION WINE-DIRECTORY ENTRY
+  clang --target=$2-windows-gnu -ffreestanding -fshort-wchar -O1 -w -c "$tests/$1.c" -o $1.o
+  ld -m $3 -e $5 --subsystem console $1.o -L "$wine/lib/wine/$4" -limm32 -luser32 -lkernel32 -o $1.exe
+}
+build wine-imetest i686 i386pe i386-windows _start
+if file -L web/libcef.dll | grep -q x86-64; then build cef-imetest x86_64 i386pep x86_64-windows start; else build cef-imetest i686 i386pe i386-windows _start; fi
 mv cef-imetest.exe web/
 cat > home/.config/fcitx5/profile <<'EOF'
 [Groups/0]
@@ -61,7 +64,7 @@ failed=0
 for style in position callbacks; do
   # fcitx5 draws the typed letters itself (its default), or the program does.
   echo "UseOnTheSpot=$([ $style = position ] && echo False || echo True)" > home/.config/fcitx5/conf/xim.conf
-  for name in s w c q m x web; do
+  for name in ${4:-s w c q m x web}; do
     # With callbacks an old candidate position goes before the caret.
     [ $style-$name != callbacks-m ] || continue
     if [ $name = web ]; then command=(web/cef-imetest.exe --no-sandbox --disable-gpu --lang=zh-CN); else command=(wine-imetest.exe $name); fi

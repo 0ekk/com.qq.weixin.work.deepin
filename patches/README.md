@@ -10,6 +10,7 @@ Changed since then:
 | Patch | Change |
 | --- | --- |
 | 0002 | The input method gets the position of the candidate window also when it draws the typed letters itself (`X11DRV_SetIMECandidateWindow`) |
+| 0002 | Programs that use the Text Services Framework, such as Chromium, pass on where the caret is (`update_ime_position` in `msctf`) |
 | 0012 | The input shape of a frame follows the size and the bounding shape of the windows inside (`sync_frame_input`) |
 | 0012 | A popup that becomes managed by its activation gets its frame at once (`data->managed` in `sync_owned_frame`) |
 | 0013 | Calls that a process executes for another one end when it ends (`running_apc`, `thread_cancel_calls` in wineserver) |

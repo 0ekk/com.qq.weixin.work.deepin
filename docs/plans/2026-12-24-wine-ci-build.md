@@ -168,3 +168,23 @@ Decision by the user: the project is called `wecom-linux` and its history starts
 - The package on Deepin Wine (WeCom 4.1.32) is on the branch `4.1.32.6005`, with a history of its own. The deb it needs is in the pre-release of the same name.
 - The tags of the Wine releases point to the first commit. The exact source of each build is `wine-source.tar.zst` in its release.
 - GitHub redirects the old address of the repository, also for downloads from releases. This ends if a new repository gets the old name, so do not create `deepin-wine-wecom` again.
+
+### 2026-12-25, caret position from the Text Services Framework
+
+Asked by the user: move the fixes that work around Wine into Wine. This is the first one. It replaces the byte that `patch-client.py` changed in `libcef.dll` to keep Chromium away from the
+Text Services Framework (TSF). WeCom has meanwhile downloaded a second web engine (CEF 129) into its data directory. It does not use it yet, and the name of that feature is not in it.
+
+Cause: a program with TSF hands its text to `msctf` and reports when the layout changes. A text service would then ask where the caret is. Wine has none, because the input method of the
+host is reached through IMM32, and `OnLayoutChange` was a stub. Nobody asked.
+
+Fix in `0002`: `OnLayoutChange` requests a read lock, asks the text store for the rectangle of the caret, and passes it to IMM32 as composition and candidate position. Only the document with
+the focus counts. The view is asked for, because Chromium passes 0 instead of its own number.
+
+Impact: applies to every program with TSF and both web engines. If the input method lets the program draw the typed letters ("Use On The Spot Style" in fcitx5, off by default), Wine
+draws them in a small window at the caret, not underlined in the page as with the changed `libcef.dll`. Passing the letters on through TSF would be much more code.
+
+Verified with `tests/ime.sh` and a local build of `msctf.dll`, both engines without the change for TSF: before, 4 of 4 page tests wrong; now 4 of 4 right, and all 13 tests with CEF 107. Two words
+typed one after the other arrive in the page, and the second candidate window is at the new caret. Not verified yet: the Actions build, and WeCom itself, where the page is inside a window of
+another process.
+
+Lesson: Wine loads its own DLLs from its library directory, not from the prefix. Two test runs had used the first version of the DLL, because only the copy in the prefix was new.
