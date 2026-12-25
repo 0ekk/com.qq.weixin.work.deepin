@@ -223,3 +223,18 @@ would switch the other feature on again; and passing positions on in Wine's own 
 Impact: applies to all web pages of WeCom, also mail. It needs the Wine of release `wine-12.0rc2-3`: with only one of the two changes the candidate window stays in the corner.
 
 Verified with `tests/ime.sh`, which types into a page in this `libcef.dll`; see "candidate window in web pages" in `2026-12-24-wine-ci-build.md`. The user confirmed it in WeCom.
+
+### 2026-12-25, starting right after quitting
+
+Found after the installation of release 3: WeCom ran with the new Wine driver, but with the web engine of the copy that had been tested before. The user had opened it one second after quitting.
+
+Cause: WeCom ends within 0.3 s, but Wine needs about 4 s to close, and the first start script keeps `session.lock` until then. A second start took this for a running WeCom and
+handed over to the old session. The prefix was not prepared, and after an upgrade files of both packages were in use.
+
+Decision: a start that finds the lock taken looks for WeCom's main process in this prefix. If there is none, it waits for the lock, at most 10 s, and then starts normally. After that time it hands
+over as before, so that a helper process that does not end cannot keep WeCom from opening. The processes with `--broker` and `--from-broker` do not count.
+
+Impact: opening WeCom within 4 s after quitting takes that much longer. Two starts at the same time no longer race, because the second one waits until WeCom has appeared.
+
+Verified with `tests/restart.sh`, which starts the client without a login on a separate X server, 0, 1 and 3 s after closing it: before, the old session was used 3 of 3 times, now never. Two
+starts at once give one WeCom, and a start while it runs hands over. With a lock that is never released, the start hands over after 10 s.
