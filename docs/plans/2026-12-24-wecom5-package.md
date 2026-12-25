@@ -221,6 +221,7 @@ Decision: `patch-client.py` changes the default of this feature in `libcef.dll` 
 would switch the other feature on again; and passing positions on in Wine's own TSF, which is much more code for the same result.
 
 Impact: applies to all web pages of WeCom, also mail. It needs the Wine of release `wine-12.0rc2-3`: with only one of the two changes the candidate window stays in the corner.
+Replaced later the same day: Wine now passes the positions on, see "caret position from the Text Services Framework" in `2026-12-24-wine-ci-build.md`, and `libcef.dll` keeps its default.
 
 Verified with `tests/ime.sh`, which types into a page in this `libcef.dll`; see "candidate window in web pages" in `2026-12-24-wine-ci-build.md`. The user confirmed it in WeCom.
 

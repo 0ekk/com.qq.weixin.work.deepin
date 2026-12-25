@@ -39,7 +39,9 @@ name=$1-$2 program=$3; shift 3
 : > "$name.log"
 fcitx5 --disable=wayland,waylandim,notifications,notificationitem,kimpanel &> /dev/null & fcitx=$!
 sleep 4
-(cd "$(dirname "$program")"; WINEDEBUG=-all,+xim exec "$WINE" "./$(basename "$program")" "$@") &>> "$name.log" &
+start() { (cd "$(dirname "$program")"; WINEDEBUG=-all,+xim exec "$WINE" "./$(basename "$program")" "$@") &>> "$name.log" & }
+[ "$name" = "${name%web}" ] || start window
+start "$@"
 for _ in {1..200}; do window=$(xdotool search --onlyvisible --name '^imetest$' 2> /dev/null | tail -1); [ -z "$window" ] || break; sleep 0.1; done
 xdotool windowfocus --sync "$window"; sleep 8
 [ "$name" = "${name%web}" ] || { xdotool mousemove 440 320 click 1; sleep 1; xdotool type --delay 80 'abc '; }

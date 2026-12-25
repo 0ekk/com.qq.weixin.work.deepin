@@ -184,7 +184,8 @@ Impact: applies to every program with TSF and both web engines. If the input met
 draws them in a small window at the caret, not underlined in the page as with the changed `libcef.dll`. Passing the letters on through TSF would be much more code.
 
 Verified with `tests/ime.sh` and a local build of `msctf.dll`, both engines without the change for TSF: before, 4 of 4 page tests wrong; now 4 of 4 right, and all 13 tests with CEF 107. Two words
-typed one after the other arrive in the page, and the second candidate window is at the new caret. Not verified yet: the Actions build, and WeCom itself, where the page is inside a window of
-another process.
+typed one after the other arrive in the page, and the second candidate window is at the new caret. The test now puts the page into a window of another process, as WeCom does.
+The Actions build (51751284590, release `wine-12.0rc2-4`) differs from build 3 only in `msctf.dll` and in time stamps. It passed the same tests, also with a prefix made by build 3. The freeze, caption and menu tests were
+not repeated. In WeCom, with package release 5, the user confirmed the candidate window.
 
 Lesson: Wine loads its own DLLs from its library directory, not from the prefix. Two test runs had used the first version of the DLL, because only the copy in the prefix was new.
