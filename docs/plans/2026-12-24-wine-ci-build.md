@@ -204,7 +204,7 @@ Continues the move of fixes into Wine. Each of them replaces a change of WeCom's
    one the focus when the active window closed. Now windows of one pixel are left out until they grow. A growing one then took the focus, because the mark "shown without activation" stayed on the
    old X window when it got a frame. The new frame gets the mark now.
 3. **Files of the drive** (`0003`). Wine has no NTFS streams and makes a file "name:stream". Such a name now gets a leading dot if no file has it already. This is one place in `lookup_unix_name`; a real
-   implementation of streams would be much more code. Known limit as before: when a file is renamed, its streams keep the old name.
+   implementation of streams would be much more code. Known limit as before: when a file is renamed, its streams keep the old name. Replaced the same day, see "streams in extended attributes" below.
 
 Verified with a local build in the image of `ci/Dockerfile`:
 
@@ -212,3 +212,29 @@ Verified with a local build in the image of `ci/Dockerfile`:
 - Wine's own tests `loader`, `virtual` and `file` of kernel32, 32 and 64 bit, 1.24 million checks: the same failures as with release 4.
 - `tests/focus.sh`, new: with release 4 the helper window gets the focus, now the window behind does. 72 menus of `tests/wine-menutest.c` have the same windows as with release 4.
 - `tests/streams.c`: all passed, without the preloaded library.
+
+### 2026-12-25, streams in extended attributes
+
+A leading dot does not help who lets the file manager show hidden files, and seven files per download are too many to look at. The code of the drive (`WXDrive/node.js`) also shows what depends on this data: without it
+the drive may take a file of its own for a new one and upload it, or keep a "conflict" copy when the file changes on the server. With files beside the file, moving or renaming it was enough to lose the data.
+
+Decision: Wine keeps the stream "file:stream" in the extended attribute `user.DosStream.stream:$DATA` of the file, as Samba does; Wine uses Samba's format for the DOS attributes, too. The data then follows the file when it is
+moved or renamed and ends with it, as on NTFS. The drive itself uses extended attributes on macOS. Rejected: one directory for all streams, because moves in a file manager and renamed folders would still separate them;
+one hidden directory per folder, because it stays visible and has the same problem with single files.
+
+How it works (`0003`):
+
+- `find_stream` in `ntdll` finds the attribute without regard to case and hands the name "file/:stream" to wineserver, which checks that no real file has it.
+- wineserver opens a temporary file with the content (`open_stream`) and writes it back when the last handle is closed (`close_stream`). Programs read and write it like any file.
+- Files from earlier versions, with and without the dot, are still found and used.
+- On a file system without extended attributes, for a stream whose file does not exist, and for content that does not fit (4 KB in all on ext4, 64 KB at most), the stream is a file with a leading dot as before.
+
+Known limits: two programs that have the same stream open at the same time do not see each other's changes, the last one to close it wins. If a file is moved while one of its streams is open for writing, that change is lost.
+`CopyFile` still does not copy streams, and Wine does not list them (`FindFirstStreamW`).
+
+Verified with a local build:
+
+- `tests/streams.c`: 17 of 17 on btrfs and tmpfs, among them moving and deleting the file, directories, 100,000 bytes, names that differ in case, files from earlier versions.
+- `tests/streams.js` with `WXDrive.exe`, which is Node.js: the drive's way to read and write works, size and time of the file do not change, the directory shows no other names. With release 5 the data was lost after a move.
+- The drive gets a change event for the file. Its code compares size and time before it uploads anything, and these do not change.
+- Wine's tests `file`, `change`, `volume` and `process` of kernel32, `file`, `directory`, `change` and `info` of ntdll, `file` of kernelbase, 32 and 64 bit: the same results as with release 5, no failures.

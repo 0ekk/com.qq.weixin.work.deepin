@@ -1389,44 +1389,161 @@ index 000000000000..a3a178acee52
 +    native_dialog_get_result,
 +};
 diff --git a/dlls/ntdll/unix/file.c b/dlls/ntdll/unix/file.c
-index d99a9a1033db..e3cb07e4d58f 100644
+index d99a9a1033db..400ae5bb8428 100644
 --- a/dlls/ntdll/unix/file.c
 +++ b/dlls/ntdll/unix/file.c
-@@ -3302,7 +3302,8 @@ static NTSTATUS lookup_unix_name( int root_fd, OBJECT_ATTRIBUTES *attr, UNICODE_
-     while (name_len)
+@@ -187,6 +187,11 @@ typedef struct
+ 
+ #define XATTR_REPARSE XATTR_USER_PREFIX "WINEREPARSE"
+ 
++/* The server keeps the alternate data stream "file:stream" in the extended attribute "user.DosStream.stream:$DATA", like Samba. */
++#define SAMBA_XATTR_STREAM        XATTR_USER_PREFIX "DosStream."
++#define SAMBA_XATTR_STREAM_SUFFIX ":$DATA"
++#define MAX_STREAM_NAME           (MAX_DIR_ENTRY_LEN + 1 - sizeof(SAMBA_XATTR_STREAM SAMBA_XATTR_STREAM_SUFFIX))
++
+ struct file_identity
+ {
+     dev_t dev;
+@@ -1460,6 +1465,30 @@ static NTSTATUS fd_set_file_info( int fd, UINT attr, BOOL force_set_xattr )
+ }
+ 
+ 
++/* get the stat info and file attributes for an alternate data stream, "file/:stream" */
++static int get_stream_info( const char *path, struct stat *st, ULONG *attr )
++{
++    const char *stream = strrchr( path, '/' );
++    char *file, name[MAX_DIR_ENTRY_LEN + 1];
++    int size = -1;
++
++    if (stream && stream[1] == ':' && strlen( stream + 2 ) <= MAX_STREAM_NAME && (file = strndup( path, stream - path )))
++    {
++        sprintf( name, "%s%s%s", SAMBA_XATTR_STREAM, stream + 2, SAMBA_XATTR_STREAM_SUFFIX );
++        if (!stat( file, st )) size = xattr_get( file, name, NULL, 0 );
++        free( file );
++    }
++    if (size == -1)
++    {
++        errno = ENOENT;
++        return -1;
++    }
++    st->st_mode = S_IFREG | (st->st_mode & 0666);
++    st->st_size = max( size, 1 ) - 1;  /* there is a zero byte at the end */
++    *attr = get_file_attributes( st );
++    return 0;
++}
++
+ /* get the stat info and file attributes for a file (by name) */
+ static int get_file_info( const char *path, struct stat *st, ULONG *attr, ULONG *reparse_tag )
+ {
+@@ -1470,9 +1499,9 @@ static int get_file_info( const char *path, struct stat *st, ULONG *attr, ULONG
+     int attr_len, ret;
+ 
+     *attr = 0;
+-    ret = lstat( path, st );
+-    if (ret == -1) return ret;
+     if (reparse_tag) *reparse_tag = 0;
++    ret = lstat( path, st );
++    if (ret == -1) return get_stream_info( path, st, attr );
+     if (S_ISLNK( st->st_mode ))
      {
-         const WCHAR *end, *next;
--        WCHAR *reparse_name;
-+        WCHAR *reparse_name, stream[MAX_DIR_ENTRY_LEN];
-+        BOOL is_stream = FALSE;
+         ret = stat( path, st );
+@@ -3234,6 +3263,70 @@ static NTSTATUS resolve_reparse_point( int fd, int root_fd, OBJECT_ATTRIBUTES *a
+         int unix_len, int pos, UINT disposition, BOOL open_reparse, BOOL is_unix, unsigned int reparse_count );
  
-         end = name;
-         while (end < name + name_len && *end != '\\') end++;
-@@ -3322,8 +3323,23 @@ static NTSTATUS lookup_unix_name( int root_fd, OBJECT_ATTRIBUTES *attr, UNICODE_
  
-         status = find_file_in_dir( root_fd, unix_name, pos, name, end - name, is_unix );
- 
-+        /* We have no alternate data streams, "file:stream" is a file of its own. Hide it with a leading dot. */
-+        if (status == STATUS_OBJECT_NAME_NOT_FOUND && !name_len && !is_unix && *name != '.' &&
-+            end - name < MAX_DIR_ENTRY_LEN)
++/***********************************************************************
++ *           find_stream
++ *
++ * Helper for lookup_unix_name. Find the alternate data stream "file:stream", or the name to create it with. The server knows the
++ * extended attribute as "file/:stream". Without a file that can have such attributes the stream is a hidden file ".file:stream".
++ */
++static NTSTATUS find_stream( int root_fd, char *unix_name, int pos, const WCHAR *name, int length, int file_len )
++{
++    char file[MAX_DIR_ENTRY_LEN + 2], stream[MAX_STREAM_NAME + 2], *list, *attr;
++    const int prefix = strlen( SAMBA_XATTR_STREAM );
++    WCHAR hidden[MAX_DIR_ENTRY_LEN + 1];
++    BOOL supported = FALSE;
++    NTSTATUS status;
++    int fd, len, size;
++
++    len = ntdll_wcstoumbs( name + file_len, length - file_len, stream, sizeof(stream) - 1, TRUE );  /* with the colon */
++    if (len > 1 && !find_file_in_dir( root_fd, unix_name, pos, name, file_len, FALSE ) &&
++        (fd = openat( root_fd, unix_name, O_RDONLY | O_NONBLOCK )) != -1)
++    {
++        stream[len] = 0;
++        strcpy( file, unix_name + pos );
++        supported = xattr_fget( fd, SAMBA_XATTR_STREAM, NULL, 0 ) != -1 || errno == ENODATA;
++        if (supported && (list = malloc( XATTR_LIST_MAX )))
 +        {
-+            for (ptr = name; ptr < end && *ptr != ':'; ptr++) ;
-+            if ((is_stream = ptr < end))
++            size = flistxattr( fd, list, XATTR_LIST_MAX );
++            for (attr = list; attr < list + size; attr += strlen( attr ) + 1)
 +            {
-+                stream[0] = '.';
-+                memcpy( stream + 1, name, (end - name) * sizeof(WCHAR) );
-+                next = end = stream + 1 + (end - name);
-+                name = stream;
-+                status = find_file_in_dir( root_fd, unix_name, pos, name, end - name, FALSE );
++                if (strncmp( attr, SAMBA_XATTR_STREAM, prefix ) || strncasecmp( attr + prefix, stream + 1, len - 1 ) ||
++                    strcmp( attr + prefix + len - 1, SAMBA_XATTR_STREAM_SUFFIX )) continue;
++                memcpy( stream + 1, attr + prefix, len - 1 );
++                break;
 +            }
++            if (attr < list + size)
++            {
++                close( fd );
++                free( list );
++                sprintf( unix_name + pos, "%s/%s", file, stream );
++                return STATUS_SUCCESS;
++            }
++            free( list );
++        }
++        close( fd );
++    }
++
++    /* earlier versions made files of all streams, visible ones at first */
++    status = find_file_in_dir( root_fd, unix_name, pos, name, length, FALSE );
++    if (status != STATUS_OBJECT_NAME_NOT_FOUND || length >= MAX_DIR_ENTRY_LEN) return status;
++    hidden[0] = '.';
++    memcpy( hidden + 1, name, length * sizeof(WCHAR) );
++    status = find_file_in_dir( root_fd, unix_name, pos, hidden, length + 1, FALSE );
++    if (status != STATUS_OBJECT_NAME_NOT_FOUND) return status;
++
++    if (supported) sprintf( unix_name + pos, "%s/%s", file, stream );
++    else
++    {
++        len = ntdll_wcstoumbs( hidden, length + 1, unix_name + pos + 1, MAX_DIR_ENTRY_LEN, TRUE );
++        if (len <= 0) return STATUS_OBJECT_NAME_INVALID;
++        unix_name[pos] = '/';
++        unix_name[pos + 1 + len] = 0;
++    }
++    return STATUS_OBJECT_NAME_NOT_FOUND;
++}
++
++
+ /******************************************************************************
+  *           lookup_unix_name
+  *
+@@ -3312,7 +3405,7 @@ static NTSTATUS lookup_unix_name( int root_fd, OBJECT_ATTRIBUTES *attr, UNICODE_
+ 
+         /* grow the buffer if needed */
+ 
+-        if (unix_len - pos < MAX_DIR_ENTRY_LEN + 3)
++        if (unix_len - pos < 2 * MAX_DIR_ENTRY_LEN + 3)
+         {
+             char *new_name;
+             unix_len += 2 * MAX_DIR_ENTRY_LEN;
+@@ -3320,6 +3413,16 @@ static NTSTATUS lookup_unix_name( int root_fd, OBJECT_ATTRIBUTES *attr, UNICODE_
+             unix_name = *buffer = new_name;
+         }
+ 
++        for (ptr = name; ptr < end && *ptr != ':'; ptr++) ;
++        if (ptr > name && ptr < end && !name_len && next == end && !is_unix)
++        {
++            status = find_stream( root_fd, unix_name, pos, name, end - name, ptr - name );
++            if (status == STATUS_SUCCESS && disposition == FILE_CREATE) return STATUS_OBJECT_NAME_COLLISION;
++            if (status == STATUS_OBJECT_NAME_NOT_FOUND && disposition != FILE_OPEN && disposition != FILE_OVERWRITE)
++                return STATUS_NO_SUCH_FILE;
++            return status;
 +        }
 +
-         /* try to resolve it as a reparse point */
--        if (status == STATUS_OBJECT_NAME_NOT_FOUND && (reparse_name = malloc( (end - name + 1) * sizeof(WCHAR) )))
-+        if (status == STATUS_OBJECT_NAME_NOT_FOUND && !is_stream && (reparse_name = malloc( (end - name + 1) * sizeof(WCHAR) )))
-         {
-             int reparse_fd;
+         status = find_file_in_dir( root_fd, unix_name, pos, name, end - name, is_unix );
  
+         /* try to resolve it as a reparse point */
 diff --git a/dlls/ole32/clipboard.c b/dlls/ole32/clipboard.c
 index 749dd03c3e66..198219fc6fba 100644
 --- a/dlls/ole32/clipboard.c
@@ -2293,3 +2410,183 @@ index 97fa8c798c9c..a832db53ae3c 100644
  
  #ifdef __cplusplus
  }
+diff --git a/server/fd.c b/server/fd.c
+index f87de4af61b4..b520da5f31e3 100644
+--- a/server/fd.c
++++ b/server/fd.c
+@@ -83,6 +83,7 @@
+ #endif
+ #include <sys/types.h>
+ #include <unistd.h>
++#include <sys/mman.h>
+ #ifdef HAVE_SYS_SYSCALL_H
+ #include <sys/syscall.h>
+ #endif
+@@ -161,6 +162,7 @@ struct fd
+     struct completion   *completion;  /* completion object attached to this fd */
+     apc_param_t          comp_key;    /* completion key to set in completion events */
+     unsigned int         comp_flags;  /* completion flags */
++    struct stream       *stream;      /* alternate data stream that unix_fd is a copy of */
+ };
+ 
+ static void fd_dump( struct object *obj, int verbose );
+@@ -1533,10 +1535,135 @@ static struct object *fd_get_sync( struct object *obj )
+     return grab_object( fd->sync );
+ }
+ 
++/* An alternate data stream is an extended attribute of its file, in the format of Samba: the content and a zero byte.
++ * ntdll calls it "file/:stream". While it is open it is a temporary file, which is written back in the end. */
++
++struct stream
++{
++    char *path;      /* unix name of the file */
++    char *attr;      /* name of the extended attribute */
++    int   modified;  /* may have been written to */
++};
++
++static char stream_buffer[XATTR_SIZE_MAX];
++
++static int is_stream_name( const char *name )
++{
++    const char *p = strrchr( name, '/' );
++    struct stat st;
++
++    return p && p[1] == ':' && p[2] && lstat( name, &st ) == -1;
++}
++
++static void free_stream( struct stream *stream )
++{
++    free( stream->path );
++    free( stream->attr );
++    free( stream );
++}
++
++/* keep a stream that does not fit into an extended attribute as a hidden file, where ntdll looks for it, too */
++static void save_stream_file( struct fd *fd )
++{
++    struct stream *stream = fd->stream;
++    const char *name = strrchr( stream->path, '/' ) + 1, *attr = strchr( stream->attr, '.' );
++    char *path;
++    off_t pos = 0;
++    ssize_t size;
++    int unix_fd;
++
++    attr = strchr( attr + 1, '.' ) + 1;
++    if (asprintf( &path, "%.*s.%s:%.*s", (int)(name - stream->path), stream->path, name,
++                  (int)(strrchr( attr, ':' ) - attr), attr ) == -1) return;
++    if ((unix_fd = open( path, O_WRONLY | O_CREAT | O_TRUNC, 0666 )) != -1)
++    {
++        while ((size = pread( fd->unix_fd, stream_buffer, sizeof(stream_buffer), pos )) > 0 &&
++               write( unix_fd, stream_buffer, size ) == size) pos += size;
++        close( unix_fd );
++        if (!size) removexattr( stream->path, stream->attr );
++    }
++    free( path );
++}
++
++static void close_stream( struct fd *fd )
++{
++    struct stream *stream = fd->stream;
++    ssize_t size;
++
++    if (fd->closed && (fd->closed->disp_flags & FILE_DISPOSITION_DELETE))
++    {
++        removexattr( stream->path, stream->attr );
++        fd->closed->disp_flags = 0;
++    }
++    else if (stream->modified && (size = pread( fd->unix_fd, stream_buffer, sizeof(stream_buffer), 0 )) != -1)
++    {
++        if (size < sizeof(stream_buffer)) stream_buffer[size++] = 0;
++        else errno = E2BIG, size = -1;
++        if (size == -1 || setxattr( stream->path, stream->attr, stream_buffer, size, 0 ) == -1)
++            if (errno == E2BIG || errno == ENOSPC || errno == ERANGE) save_stream_file( fd );
++    }
++    free_stream( stream );
++}
++
++static int open_stream( struct fd *fd, struct fd *root, const char *name, unsigned int rights, unsigned int disposition )
++{
++    struct stream *stream;
++    ssize_t size;
++    char *sep;
++    int unix_fd = -1;
++
++    if (!(stream = mem_alloc( sizeof(*stream) ))) return -1;
++    stream->attr = NULL;
++    if (!(stream->path = dup_fd_name( root, name ))) goto error;
++    sep = strrchr( stream->path, '/' );
++    *sep = 0;
++    if (asprintf( &stream->attr, "user.DosStream.%s:$DATA", sep + 2 ) == -1)
++    {
++        stream->attr = NULL;
++        goto error;
++    }
++    stream->modified = (rights & (FILE_WRITE_DATA | FILE_APPEND_DATA)) || disposition == FILE_SUPERSEDE ||
++                       disposition == FILE_OVERWRITE || disposition == FILE_OVERWRITE_IF;
++
++    if ((size = getxattr( stream->path, stream->attr, stream_buffer, sizeof(stream_buffer) )) == -1)
++    {
++        if (errno != ENODATA) goto error;
++        if (disposition == FILE_OPEN || disposition == FILE_OVERWRITE)
++        {
++            errno = ENOENT;
++            goto error;
++        }
++        /* it exists from now on */
++        if (setxattr( stream->path, stream->attr, "", 1, XATTR_CREATE ) == -1) goto error;
++    }
++    else if (disposition == FILE_CREATE)
++    {
++        errno = EEXIST;
++        goto error;
++    }
++    else if (stream->modified && access( stream->path, W_OK ) == -1) goto error;
++
++    if ((unix_fd = memfd_create( "wine-stream", MFD_CLOEXEC )) == -1) goto error;
++    if (size > 1 && write( unix_fd, stream_buffer, size - 1 ) != size - 1)
++    {
++        close( unix_fd );
++        goto error;
++    }
++    lseek( unix_fd, 0, SEEK_SET );
++    fd->stream = stream;
++    return unix_fd;
++
++error:
++    free_stream( stream );
++    return -1;
++}
++
+ static void fd_destroy( struct object *obj )
+ {
+     struct fd *fd = (struct fd *)obj;
+ 
++    if (fd->stream) close_stream( fd );
++
+     free_async_queue( &fd->read_q );
+     free_async_queue( &fd->write_q );
+     free_async_queue( &fd->wait_q );
+@@ -1687,6 +1814,7 @@ static struct fd *alloc_fd_object(void)
+     fd->poll_index = -1;
+     fd->completion = NULL;
+     fd->comp_flags = 0;
++    fd->stream     = NULL;
+     init_async_queue( &fd->read_q );
+     init_async_queue( &fd->write_q );
+     init_async_queue( &fd->wait_q );
+@@ -1729,6 +1857,7 @@ struct fd *alloc_pseudo_fd( const struct fd_ops *fd_user_ops, struct object *use
+     fd->poll_index = -1;
+     fd->completion = NULL;
+     fd->comp_flags = 0;
++    fd->stream     = NULL;
+     fd->no_fd_status = STATUS_BAD_DEVICE_TYPE;
+     init_async_queue( &fd->read_q );
+     init_async_queue( &fd->write_q );
+@@ -1948,6 +2077,7 @@ struct fd *open_fd( struct fd *root, const char *name, struct unicode_str nt_nam
+         }
+         fd->unix_fd = open( name, O_RDONLY | O_NONBLOCK, *mode );
+     }
++    else if (is_stream_name( name )) fd->unix_fd = open_stream( fd, root, name, access, disposition );
+     else
+     {
+         switch (disposition)
