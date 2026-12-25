@@ -1,5 +1,5 @@
 diff --git a/dlls/winex11.drv/window.c b/dlls/winex11.drv/window.c
-index 1411401d56c3..a1f07cfa342a 100644
+index 1411401d56c3..e439b96b0bf1 100644
 --- a/dlls/winex11.drv/window.c
 +++ b/dlls/winex11.drv/window.c
 @@ -34,6 +34,9 @@
@@ -911,18 +911,20 @@ index 1411401d56c3..a1f07cfa342a 100644
      }
      return data;
  }
-@@ -437,13 +1265,28 @@ static struct x11drv_win_data *alloc_win_data( Display *display, HWND hwnd )
+@@ -437,13 +1265,37 @@ static struct x11drv_win_data *alloc_win_data( Display *display, HWND hwnd )
   */
  static BOOL is_window_managed( HWND hwnd, UINT swp_flags, BOOL fullscreen )
  {
 +    const char *profile = getenv( "WINE_X11_OWNED_FRAME" );
      DWORD style, ex_style;
 +    struct x11drv_win_data *data;
++    RECT rect, driver_rect = {0};
  
      if (!managed_mode) return FALSE;
 +    if ((data = get_win_data( hwnd )))
 +    {
 +        BOOL grouped = data->frame_owner || data->is_overlay;
++        driver_rect = data->rects.window;
 +        release_win_data( data );
 +        if (grouped) return FALSE;
 +    }
@@ -936,11 +938,18 @@ index 1411401d56c3..a1f07cfa342a 100644
 +    if (profile && !strcmp( profile, "1" ) &&
 +        (style & (WS_POPUP | WS_THICKFRAME)) == WS_POPUP && (style & WS_CAPTION) != WS_CAPTION &&
 +        (ex_style & (WS_EX_TOOLWINDOW | WS_EX_APPWINDOW)) == WS_EX_TOOLWINDOW && !fullscreen)
++    {
++        /* A tool of one pixel only receives messages. The window manager would give it the focus when another window closes.
++         * A window that is being created has no size yet outside of the driver, one that grows has its old size here. */
++        if (driver_rect.right - driver_rect.left == 1 && driver_rect.bottom - driver_rect.top == 1 &&
++            NtUserGetWindowRect( hwnd, &rect, NtUserGetDpiForWindow( hwnd ) ) &&
++            rect.right - rect.left <= 1 && rect.bottom - rect.top <= 1) return FALSE;
 +        return (ex_style & WS_EX_TOPMOST) || !NtUserGetWindowRelative( hwnd, GW_OWNER ) || has_owned_popups( hwnd );
++    }
      /* activated windows are managed */
      if (!(swp_flags & (SWP_NOACTIVATE|SWP_HIDEWINDOW))) return TRUE;
      if (hwnd == get_active_window()) return TRUE;
-@@ -459,7 +1302,6 @@ static BOOL is_window_managed( HWND hwnd, UINT swp_flags, BOOL fullscreen )
+@@ -459,7 +1311,6 @@ static BOOL is_window_managed( HWND hwnd, UINT swp_flags, BOOL fullscreen )
          if (fullscreen) return TRUE;
      }
      /* application windows are managed */
@@ -948,7 +957,7 @@ index 1411401d56c3..a1f07cfa342a 100644
      if (ex_style & WS_EX_APPWINDOW) return TRUE;
      /* windows that own popups are managed */
      if (has_owned_popups( hwnd )) return TRUE;
-@@ -475,7 +1317,7 @@ static BOOL is_window_managed( HWND hwnd, UINT swp_flags, BOOL fullscreen )
+@@ -475,7 +1326,7 @@ static BOOL is_window_managed( HWND hwnd, UINT swp_flags, BOOL fullscreen )
   */
  static inline BOOL is_window_resizable( struct x11drv_win_data *data, DWORD style )
  {
@@ -957,7 +966,7 @@ index 1411401d56c3..a1f07cfa342a 100644
      /* Metacity needs the window to be resizable to make it fullscreen */
      return data->is_fullscreen;
  }
-@@ -527,47 +1369,83 @@ static int get_window_attributes( struct x11drv_win_data *data, XSetWindowAttrib
+@@ -527,47 +1378,83 @@ static int get_window_attributes( struct x11drv_win_data *data, XSetWindowAttrib
      attr->border_pixel      = 0;
      attr->event_mask        = (ExposureMask | KeyPressMask | KeyReleaseMask |
                                 FocusChangeMask | KeymapStateMask | StructureNotifyMask | PropertyChangeMask);
@@ -1054,7 +1063,7 @@ index 1411401d56c3..a1f07cfa342a 100644
  /***********************************************************************
   *              sync_window_style
   *
-@@ -588,7 +1466,7 @@ static void sync_window_style( struct x11drv_win_data *data )
+@@ -588,7 +1475,7 @@ static void sync_window_style( struct x11drv_win_data *data )
      }
  }
  
@@ -1063,7 +1072,7 @@ index 1411401d56c3..a1f07cfa342a 100644
  {
  #ifdef HAVE_LIBXSHAPE
      if (IsRectEmpty( &data->rects.window ))  /* set an empty shape */
-@@ -599,9 +1477,8 @@ static void sync_empty_window_shape( struct x11drv_win_data *data, struct window
+@@ -599,9 +1486,8 @@ static void sync_empty_window_shape( struct x11drv_win_data *data, struct window
      }
      else
      {
@@ -1075,7 +1084,7 @@ index 1411401d56c3..a1f07cfa342a 100644
      }
  #endif
  }
-@@ -617,18 +1494,12 @@ static void sync_window_region( struct x11drv_win_data *data, HRGN win_region )
+@@ -617,18 +1503,12 @@ static void sync_window_region( struct x11drv_win_data *data, HRGN win_region )
      HRGN hrgn = win_region;
  
      if (!data->whole_window) return;
@@ -1098,7 +1107,7 @@ index 1411401d56c3..a1f07cfa342a 100644
  
      if (!hrgn)
      {
-@@ -652,6 +1523,7 @@ static void sync_window_region( struct x11drv_win_data *data, HRGN win_region )
+@@ -652,6 +1532,7 @@ static void sync_window_region( struct x11drv_win_data *data, HRGN win_region )
          }
      }
      if (hrgn && hrgn != win_region) NtGdiDeleteObjectApp( hrgn );
@@ -1106,7 +1115,7 @@ index 1411401d56c3..a1f07cfa342a 100644
  #endif  /* HAVE_LIBXSHAPE */
  }
  
-@@ -720,7 +1592,7 @@ static void sync_window_text( Display *display, Window win, const WCHAR *text )
+@@ -720,7 +1601,7 @@ static void sync_window_text( Display *display, Window win, const WCHAR *text )
   *
   * Return the bitmap bits in ARGB format. Helper for setting icon hints.
   */
@@ -1115,7 +1124,7 @@ index 1411401d56c3..a1f07cfa342a 100644
  {
      char buffer[FIELD_OFFSET( BITMAPINFO, bmiColors[256] )];
      BITMAPINFO *info = (BITMAPINFO *)buffer;
-@@ -892,14 +1764,14 @@ static void window_set_wm_normal_hints( struct x11drv_win_data *data, XSizeHints
+@@ -892,14 +1773,14 @@ static void window_set_wm_normal_hints( struct x11drv_win_data *data, XSizeHints
      const XSizeHints *old_hints = &data->pending_state.wm_normal_hints;
  
      data->desired_state.wm_normal_hints = *new_hints;
@@ -1133,7 +1142,7 @@ index 1411401d56c3..a1f07cfa342a 100644
  }
  
  
-@@ -917,12 +1789,27 @@ static void set_size_hints( struct x11drv_win_data *data, DWORD style )
+@@ -917,12 +1798,27 @@ static void set_size_hints( struct x11drv_win_data *data, DWORD style )
      size_hints->win_gravity = StaticGravity;
      size_hints->flags |= PWinGravity;
  
@@ -1161,7 +1170,7 @@ index 1411401d56c3..a1f07cfa342a 100644
              size_hints->x = pt.x;
              size_hints->y = pt.y;
              size_hints->flags |= PPosition;
-@@ -935,6 +1822,11 @@ static void set_size_hints( struct x11drv_win_data *data, DWORD style )
+@@ -935,6 +1831,11 @@ static void set_size_hints( struct x11drv_win_data *data, DWORD style )
              size_hints->max_height = data->rects.visible.bottom - data->rects.visible.top;
              if (size_hints->max_width <= 0 ||size_hints->max_height <= 0)
                  size_hints->max_width = size_hints->max_height = 1;
@@ -1173,7 +1182,7 @@ index 1411401d56c3..a1f07cfa342a 100644
              size_hints->min_width = size_hints->max_width;
              size_hints->min_height = size_hints->max_height;
              size_hints->flags |= PMinSize | PMaxSize;
-@@ -972,6 +1864,8 @@ static BOOL window_needs_net_wm_state_change_delay( struct x11drv_win_data *data
+@@ -972,6 +1873,8 @@ static BOOL window_needs_net_wm_state_change_delay( struct x11drv_win_data *data
  static BOOL window_needs_config_change_delay( struct x11drv_win_data *data )
  {
      if (!data->managed || data->embedded) return FALSE; /* window is not managed or is embedded, safe to make changes */
@@ -1182,7 +1191,7 @@ index 1411401d56c3..a1f07cfa342a 100644
      if (data->pending_state.wm_state == WithdrawnState) return FALSE; /* window is unmapped, should be safe to make any change */
      if (data->configure_serial) return TRUE; /* another config update is pending, wait for it to complete */
      /* delay any config request when a _NET_WM_STATE or _MOTIF_WM_HINTS change which might trigger a ConfigureNotify is in flight */
-@@ -985,12 +1879,14 @@ static void window_set_mwm_hints( struct x11drv_win_data *data, const MwmHints *
+@@ -985,12 +1888,14 @@ static void window_set_mwm_hints( struct x11drv_win_data *data, const MwmHints *
  
      data->desired_state.mwm_hints = *new_hints;
      if (data->state_locks) return; /* win32 state is being updated, delay the change */
@@ -1199,7 +1208,7 @@ index 1411401d56c3..a1f07cfa342a 100644
          return;
      }
  
-@@ -998,9 +1894,9 @@ static void window_set_mwm_hints( struct x11drv_win_data *data, const MwmHints *
+@@ -998,9 +1903,9 @@ static void window_set_mwm_hints( struct x11drv_win_data *data, const MwmHints *
  
      data->pending_state.mwm_hints = *new_hints;
      data->mwm_hints_serial = NextRequest( data->display );
@@ -1211,7 +1220,7 @@ index 1411401d56c3..a1f07cfa342a 100644
                       32, PropModeReplace, (unsigned char *)new_hints, sizeof(*new_hints) / sizeof(long) );
  }
  
-@@ -1054,13 +1950,13 @@ static void window_set_net_wm_window_type( struct x11drv_win_data *data, enum x1
+@@ -1054,13 +1959,13 @@ static void window_set_net_wm_window_type( struct x11drv_win_data *data, enum x1
      Atom old_type = data->pending_state.net_wm_window_type, new_type = X11DRV_Atoms[atom - FIRST_XATOM];
  
      data->desired_state.net_wm_window_type = new_type;
@@ -1228,7 +1237,7 @@ index 1411401d56c3..a1f07cfa342a 100644
                       32, PropModeReplace, (unsigned char *)&new_type, 1 );
  }
  
-@@ -1069,28 +1965,45 @@ static void window_set_wm_hints( struct x11drv_win_data *data, XWMHints *new_hin
+@@ -1069,28 +1974,45 @@ static void window_set_wm_hints( struct x11drv_win_data *data, XWMHints *new_hin
      const XWMHints *old_hints = &data->pending_state.wm_hints;
  
      data->desired_state.wm_hints = *new_hints;
@@ -1281,7 +1290,7 @@ index 1411401d56c3..a1f07cfa342a 100644
  }
  
  /***********************************************************************
-@@ -1098,20 +2011,27 @@ static void window_set_net_wm_icon( struct x11drv_win_data *data, const void *ic
+@@ -1098,20 +2020,27 @@ static void window_set_net_wm_icon( struct x11drv_win_data *data, const void *ic
   */
  static void set_style_hints( struct x11drv_win_data *data, DWORD style, DWORD ex_style )
  {
@@ -1312,7 +1321,7 @@ index 1411401d56c3..a1f07cfa342a 100644
          group_leader = owner_win;
      }
  
-@@ -1119,7 +2039,13 @@ static void set_style_hints( struct x11drv_win_data *data, DWORD style, DWORD ex
+@@ -1119,7 +2048,13 @@ static void set_style_hints( struct x11drv_win_data *data, DWORD style, DWORD ex
       * only normal windows, and doesn't handle correctly TRANSIENT_FOR hint for
       * dialogs owned by fullscreen windows.
       */
@@ -1327,7 +1336,7 @@ index 1411401d56c3..a1f07cfa342a 100644
          window_set_net_wm_window_type( data, XATOM__NET_WM_WINDOW_TYPE_DIALOG );
      else
          window_set_net_wm_window_type( data, XATOM__NET_WM_WINDOW_TYPE_NORMAL );
-@@ -1127,7 +2053,8 @@ static void set_style_hints( struct x11drv_win_data *data, DWORD style, DWORD ex
+@@ -1127,7 +2062,8 @@ static void set_style_hints( struct x11drv_win_data *data, DWORD style, DWORD ex
      if ((wm_hints = XAllocWMHints()))
      {
          wm_hints->flags = InputHint | StateHint | WindowGroupHint;
@@ -1337,7 +1346,7 @@ index 1411401d56c3..a1f07cfa342a 100644
          wm_hints->initial_state = (style & WS_MINIMIZE) ? IconicState : NormalState;
          wm_hints->window_group = group_leader;
          if (data->icon_pixmap)
-@@ -1140,6 +2067,15 @@ static void set_style_hints( struct x11drv_win_data *data, DWORD style, DWORD ex
+@@ -1140,6 +2076,15 @@ static void set_style_hints( struct x11drv_win_data *data, DWORD style, DWORD ex
          XFree( wm_hints );
      }
  
@@ -1353,7 +1362,7 @@ index 1411401d56c3..a1f07cfa342a 100644
      window_set_net_wm_icon( data, data->icon_bits, data->icon_size );
  }
  
-@@ -1184,25 +2120,201 @@ static void set_initial_wm_hints( Display *display, Window window )
+@@ -1184,25 +2129,201 @@ static void set_initial_wm_hints( Display *display, Window window )
                       XA_ATOM, 32, PropModeReplace, (unsigned char*)&dndVersion, 1 );
  }
  
@@ -1570,7 +1579,7 @@ index 1411401d56c3..a1f07cfa342a 100644
  /***********************************************************************
   *              set_wm_hints
   *
-@@ -1258,52 +2370,43 @@ void window_set_user_time( struct x11drv_win_data *data, Time time, BOOL init )
+@@ -1258,52 +2379,43 @@ void window_set_user_time( struct x11drv_win_data *data, Time time, BOOL init )
      if (!init && data->user_time == time) return;
      data->user_time = time;
  
@@ -1645,7 +1654,7 @@ index 1411401d56c3..a1f07cfa342a 100644
  
      /* assume it changes immediately, we don't track the property for now */
      memcpy( &data->current_state.monitors, new_monitors, sizeof(*new_monitors) );
-@@ -1311,16 +2414,34 @@ static void window_set_net_wm_fullscreen_monitors( struct x11drv_win_data *data,
+@@ -1311,16 +2423,34 @@ static void window_set_net_wm_fullscreen_monitors( struct x11drv_win_data *data,
  
  /* Update _NET_WM_FULLSCREEN_MONITORS when _NET_WM_STATE_FULLSCREEN is set to support fullscreen
   * windows spanning multiple monitors */
@@ -1683,7 +1692,7 @@ index 1411401d56c3..a1f07cfa342a 100644
  }
  
  static void window_set_net_wm_state( struct x11drv_win_data *data, UINT new_state )
-@@ -1330,14 +2451,19 @@ static void window_set_net_wm_state( struct x11drv_win_data *data, UINT new_stat
+@@ -1330,14 +2460,19 @@ static void window_set_net_wm_state( struct x11drv_win_data *data, UINT new_stat
      new_state &= x11drv_init_thread_data()->net_wm_state_mask;
      data->desired_state.net_wm_state = new_state;
      if (data->state_locks) return; /* win32 state is being updated, delay the change */
@@ -1705,7 +1714,7 @@ index 1411401d56c3..a1f07cfa342a 100644
          return;
      }
  
-@@ -1356,9 +2482,9 @@ static void window_set_net_wm_state( struct x11drv_win_data *data, UINT new_stat
+@@ -1356,9 +2491,9 @@ static void window_set_net_wm_state( struct x11drv_win_data *data, UINT new_stat
  
          data->pending_state.net_wm_state = new_state;
          data->net_wm_state_serial = NextRequest( data->display );
@@ -1717,7 +1726,7 @@ index 1411401d56c3..a1f07cfa342a 100644
                           32, PropModeReplace, (unsigned char *)atoms, count );
      }
      else  /* ask the window manager to do it for us */
-@@ -1366,7 +2492,7 @@ static void window_set_net_wm_state( struct x11drv_win_data *data, UINT new_stat
+@@ -1366,7 +2501,7 @@ static void window_set_net_wm_state( struct x11drv_win_data *data, UINT new_stat
          XEvent xev;
  
          xev.xclient.type = ClientMessage;
@@ -1726,7 +1735,7 @@ index 1411401d56c3..a1f07cfa342a 100644
          xev.xclient.message_type = x11drv_atom(_NET_WM_STATE);
          xev.xclient.serial = 0;
          xev.xclient.display = data->display;
-@@ -1375,6 +2501,10 @@ static void window_set_net_wm_state( struct x11drv_win_data *data, UINT new_stat
+@@ -1375,6 +2510,10 @@ static void window_set_net_wm_state( struct x11drv_win_data *data, UINT new_stat
          xev.xclient.data.l[3] = 1;
          xev.xclient.data.l[4] = 0;
  
@@ -1737,7 +1746,7 @@ index 1411401d56c3..a1f07cfa342a 100644
          for (i = 0; i < NB_NET_WM_STATES; i++)
          {
              if (data->net_wm_state_serial) break; /* another _NET_WM_STATE update is pending, wait for it to complete */
-@@ -1387,7 +2517,7 @@ static void window_set_net_wm_state( struct x11drv_win_data *data, UINT new_stat
+@@ -1387,7 +2526,7 @@ static void window_set_net_wm_state( struct x11drv_win_data *data, UINT new_stat
  
              data->pending_state.net_wm_state ^= (1 << i);
              data->net_wm_state_serial = NextRequest( data->display );
@@ -1746,7 +1755,7 @@ index 1411401d56c3..a1f07cfa342a 100644
                     data->pending_state.net_wm_state, data->net_wm_state_serial );
              XSendEvent( data->display, DefaultRootWindow( data->display ), False,
                          SubstructureRedirectMask | SubstructureNotifyMask, &xev );
-@@ -1424,13 +2554,202 @@ void window_clear_padding( struct x11drv_win_data *data )
+@@ -1424,13 +2563,202 @@ void window_clear_padding( struct x11drv_win_data *data )
      }
  }
  
@@ -1951,7 +1960,7 @@ index 1411401d56c3..a1f07cfa342a 100644
  
      /* only the size is allowed to change for the desktop window or systray docked windows */
      if (data->whole_window == root_window || data->embedded)
-@@ -1440,17 +2759,106 @@ static void window_set_config( struct x11drv_win_data *data, RECT rect, BOOL abo
+@@ -1440,17 +2768,106 @@ static void window_set_config( struct x11drv_win_data *data, RECT rect, BOOL abo
  
      data->desired_state.rect = *new_rect;
      data->desired_state.above = above;
@@ -2061,7 +2070,7 @@ index 1411401d56c3..a1f07cfa342a 100644
      {
          changes.width = new_rect->right - new_rect->left;
          changes.height = new_rect->bottom - new_rect->top;
-@@ -1466,7 +2874,7 @@ static void window_set_config( struct x11drv_win_data *data, RECT rect, BOOL abo
+@@ -1466,7 +2883,7 @@ static void window_set_config( struct x11drv_win_data *data, RECT rect, BOOL abo
          new_rect->bottom = new_rect->top + old_rect->bottom - old_rect->top;
      }
  
@@ -2070,7 +2079,7 @@ index 1411401d56c3..a1f07cfa342a 100644
      {
          POINT pt = virtual_screen_to_root( new_rect->left, new_rect->top );
          changes.x = pt.x;
-@@ -1478,48 +2886,94 @@ static void window_set_config( struct x11drv_win_data *data, RECT rect, BOOL abo
+@@ -1478,48 +2895,94 @@ static void window_set_config( struct x11drv_win_data *data, RECT rect, BOOL abo
          OffsetRect( new_rect, old_rect->left - new_rect->left, old_rect->top - new_rect->top );
      }
  
@@ -2184,7 +2193,7 @@ index 1411401d56c3..a1f07cfa342a 100644
  
      ex_style = NtUserGetWindowLongW( data->hwnd, GWL_EXSTYLE );
      if (ex_style & WS_EX_TOPMOST)
-@@ -1533,14 +2987,19 @@ static void update_net_wm_states( struct x11drv_win_data *data )
+@@ -1533,14 +2996,19 @@ static void update_net_wm_states( struct x11drv_win_data *data )
              new_state |= (1 << NET_WM_STATE_SKIP_TASKBAR);
      }
  
@@ -2207,7 +2216,7 @@ index 1411401d56c3..a1f07cfa342a 100644
  {
      Atom type, *state;
      int format;
-@@ -1548,6 +3007,7 @@ UINT get_window_net_wm_state( Display *display, Window window )
+@@ -1548,6 +3016,7 @@ UINT get_window_net_wm_state( Display *display, Window window )
      UINT new_state = 0;
      BOOL maximized_horz = FALSE;
  
@@ -2215,7 +2224,7 @@ index 1411401d56c3..a1f07cfa342a 100644
      if (!XGetWindowProperty( display, window, x11drv_atom(_NET_WM_STATE), 0,
                               65536/sizeof(CARD32), False, XA_ATOM, &type, &format, &count,
                               &remaining, (unsigned char **)&state ))
-@@ -1558,6 +3018,7 @@ UINT get_window_net_wm_state( Display *display, Window window )
+@@ -1558,6 +3027,7 @@ UINT get_window_net_wm_state( Display *display, Window window )
              {
                  if (state[i] == x11drv_atom(_NET_WM_STATE_MAXIMIZED_HORZ))
                      maximized_horz = TRUE;
@@ -2223,7 +2232,7 @@ index 1411401d56c3..a1f07cfa342a 100644
                  for (j=0; j < NB_NET_WM_STATES; j++)
                  {
                      if (state[i] == X11DRV_Atoms[net_wm_state_atoms[j] - FIRST_XATOM])
-@@ -1590,35 +3051,61 @@ static void set_xembed_flags( struct x11drv_win_data *data, unsigned long flags
+@@ -1590,35 +3060,61 @@ static void set_xembed_flags( struct x11drv_win_data *data, unsigned long flags
                       x11drv_atom(_XEMBED_INFO), 32, PropModeReplace, (unsigned char*)info, 2 );
  }
  
@@ -2298,7 +2307,7 @@ index 1411401d56c3..a1f07cfa342a 100644
      }
  
      switch (MAKELONG(old_state, new_state))
-@@ -1627,9 +3114,8 @@ static void window_set_wm_state( struct x11drv_win_data *data, UINT new_state, B
+@@ -1627,9 +3123,8 @@ static void window_set_wm_state( struct x11drv_win_data *data, UINT new_state, B
      case MAKELONG(WithdrawnState, NormalState):
          remove_startup_notification( data );
          set_wm_hints( data );
@@ -2309,7 +2318,7 @@ index 1411401d56c3..a1f07cfa342a 100644
          break;
      case MAKELONG(IconicState, NormalState):
      case MAKELONG(NormalState, IconicState):
-@@ -1647,8 +3133,19 @@ static void window_set_wm_state( struct x11drv_win_data *data, UINT new_state, B
+@@ -1647,8 +3142,19 @@ static void window_set_wm_state( struct x11drv_win_data *data, UINT new_state, B
      data->pending_state.wm_state = new_state;
      data->pending_state.activate = activate;
      data->wm_state_serial = NextRequest( data->display );
@@ -2331,7 +2340,7 @@ index 1411401d56c3..a1f07cfa342a 100644
  
      switch (MAKELONG(old_state, new_state))
      {
-@@ -1656,16 +3153,65 @@ static void window_set_wm_state( struct x11drv_win_data *data, UINT new_state, B
+@@ -1656,16 +3162,65 @@ static void window_set_wm_state( struct x11drv_win_data *data, UINT new_state, B
      case MAKELONG(WithdrawnState, NormalState):
      case MAKELONG(IconicState, NormalState):
          if (data->embedded) set_xembed_flags( data, XEMBED_MAPPED );
@@ -2401,7 +2410,7 @@ index 1411401d56c3..a1f07cfa342a 100644
          break;
      }
  
-@@ -1693,11 +3239,28 @@ static void window_set_managed( struct x11drv_win_data *data, BOOL new_managed )
+@@ -1693,11 +3248,28 @@ static void window_set_managed( struct x11drv_win_data *data, BOOL new_managed )
      TRACE( "window %p/%lx, requesting override-redirect %u -> %u serial %lu\n", data->hwnd, data->whole_window,
             !old_managed, !new_managed, NextRequest( data->display ) );
      XChangeWindowAttributes( data->display, data->whole_window, CWOverrideRedirect, &attr );
@@ -2430,7 +2439,7 @@ index 1411401d56c3..a1f07cfa342a 100644
  static UINT window_update_client_state( struct x11drv_win_data *data )
  {
      UINT old_style = NtUserGetWindowLongW( data->hwnd, GWL_STYLE ), new_style;
-@@ -1712,7 +3275,7 @@ static UINT window_update_client_state( struct x11drv_win_data *data )
+@@ -1712,7 +3284,7 @@ static UINT window_update_client_state( struct x11drv_win_data *data )
  
      new_style = old_style & ~(WS_VISIBLE | WS_MINIMIZE | WS_MAXIMIZE);
      if (data->current_state.wm_state != WithdrawnState) new_style |= WS_VISIBLE;
@@ -2439,7 +2448,7 @@ index 1411401d56c3..a1f07cfa342a 100644
      if (data->current_state.net_wm_state & (1 << NET_WM_STATE_MAXIMIZED)) new_style |= WS_MAXIMIZE;
  
      if ((old_style & WS_MINIMIZE) && !(new_style & WS_MINIMIZE))
-@@ -1727,13 +3290,19 @@ static UINT window_update_client_state( struct x11drv_win_data *data )
+@@ -1727,13 +3299,19 @@ static UINT window_update_client_state( struct x11drv_win_data *data )
          }
          else if (old_style & (WS_MINIMIZE | WS_MAXIMIZE))
          {
@@ -2460,7 +2469,7 @@ index 1411401d56c3..a1f07cfa342a 100644
          if ((old_style & WS_MINIMIZEBOX) && !(old_style & WS_DISABLED))
          {
              TRACE( "minimizing win %p/%lx\n", data->hwnd, data->whole_window );
-@@ -1743,18 +3312,16 @@ static UINT window_update_client_state( struct x11drv_win_data *data )
+@@ -1743,18 +3321,16 @@ static UINT window_update_client_state( struct x11drv_win_data *data )
  
      if (new_style & WS_MINIMIZE) return 0; /* window is still minimized, don't change maximized state */
  
@@ -2488,7 +2497,7 @@ index 1411401d56c3..a1f07cfa342a 100644
      }
  
      return 0;
-@@ -1763,7 +3330,7 @@ static UINT window_update_client_state( struct x11drv_win_data *data )
+@@ -1763,7 +3339,7 @@ static UINT window_update_client_state( struct x11drv_win_data *data )
  static UINT window_update_client_config( struct x11drv_win_data *data )
  {
      static const UINT fullscreen_mask = (1 << NET_WM_STATE_MAXIMIZED) | (1 << NET_WM_STATE_FULLSCREEN);
@@ -2497,7 +2506,7 @@ index 1411401d56c3..a1f07cfa342a 100644
      unsigned long old_generation, generation;
      long old_monitors[4], monitors[4];
      UINT flags;
-@@ -1771,7 +3338,14 @@ static UINT window_update_client_config( struct x11drv_win_data *data )
+@@ -1771,7 +3347,14 @@ static UINT window_update_client_config( struct x11drv_win_data *data )
      if (!data->managed) return 0; /* unmanaged windows are managed by the Win32 side */
      if (is_virtual_desktop()) return 0; /* ignore window manager config changes in virtual desktop mode */
      if (data->desired_state.wm_state != NormalState) return 0; /* ignore config changes on invisible/minimized windows */
@@ -2513,7 +2522,7 @@ index 1411401d56c3..a1f07cfa342a 100644
      if (data->wm_state_serial) return 0; /* another WM_STATE update is pending, wait for it to complete */
      if (data->net_wm_state_serial) return 0; /* another _NET_WM_STATE update is pending, wait for it to complete */
      if (data->mwm_hints_serial) return 0; /* another MWM_HINT update is pending, wait for it to complete */
-@@ -1784,21 +3358,22 @@ static UINT window_update_client_config( struct x11drv_win_data *data )
+@@ -1784,21 +3367,22 @@ static UINT window_update_client_config( struct x11drv_win_data *data )
       * window rect will be repeatedly changed by the WM and the application, causing a flickering effect */
      if (data->is_fullscreen)
      {
@@ -2545,7 +2554,7 @@ index 1411401d56c3..a1f07cfa342a 100644
  
      if ((flags & (SWP_NOSIZE | SWP_NOMOVE)) == (SWP_NOSIZE | SWP_NOMOVE)) return 0;
  
-@@ -1810,13 +3385,67 @@ static UINT window_update_client_config( struct x11drv_win_data *data )
+@@ -1810,13 +3394,67 @@ static UINT window_update_client_config( struct x11drv_win_data *data )
      return flags;
  }
  
@@ -2616,7 +2625,7 @@ index 1411401d56c3..a1f07cfa342a 100644
  }
  
  /***********************************************************************
-@@ -1833,7 +3462,8 @@ BOOL X11DRV_GetWindowStateUpdates( HWND hwnd, UINT *state_cmd, UINT *swp_flags,
+@@ -1833,7 +3471,8 @@ BOOL X11DRV_GetWindowStateUpdates( HWND hwnd, UINT *state_cmd, UINT *swp_flags,
          if ((data = get_win_data( hwnd )))
          {
              if (!--data->state_locks) TRACE( "Unlocked window %p/%lx state\n", data->hwnd, data->whole_window );
@@ -2626,7 +2635,7 @@ index 1411401d56c3..a1f07cfa342a 100644
              release_win_data( data );
          }
          return FALSE;
-@@ -1843,21 +3473,105 @@ BOOL X11DRV_GetWindowStateUpdates( HWND hwnd, UINT *state_cmd, UINT *swp_flags,
+@@ -1843,21 +3482,105 @@ BOOL X11DRV_GetWindowStateUpdates( HWND hwnd, UINT *state_cmd, UINT *swp_flags,
      *foreground = 0;
  
      if (!(old_foreground = NtUserGetForegroundWindow())) old_foreground = NtUserGetDesktopWindow();
@@ -2739,7 +2748,7 @@ index 1411401d56c3..a1f07cfa342a 100644
      }
  
      if (!*state_cmd && !*swp_flags && !*foreground) return FALSE;
-@@ -1899,6 +3613,13 @@ void window_wm_state_notify( struct x11drv_win_data *data, unsigned long serial,
+@@ -1899,6 +3622,13 @@ void window_wm_state_notify( struct x11drv_win_data *data, unsigned long serial,
      UINT *desired = &data->desired_state.wm_state, *pending = &data->pending_state.wm_state, *current = &data->current_state.wm_state;
      unsigned long *expect_serial = &data->wm_state_serial;
      const char *reason = NULL, *expected, *received, *prefix;
@@ -2753,7 +2762,7 @@ index 1411401d56c3..a1f07cfa342a 100644
  
      prefix = wine_dbg_sprintf( "window %p/%lx ", data->hwnd, data->whole_window );
      received = wine_dbg_sprintf( "WM_STATE %#x/%lu", value, serial );
-@@ -1909,14 +3630,19 @@ void window_wm_state_notify( struct x11drv_win_data *data, unsigned long serial,
+@@ -1909,14 +3639,19 @@ void window_wm_state_notify( struct x11drv_win_data *data, unsigned long serial,
      if (!handle_state_change( serial, expect_serial, sizeof(value), &value, desired, pending,
                                current, expected, prefix, received, reason ))
          return;
@@ -2776,7 +2785,7 @@ index 1411401d56c3..a1f07cfa342a 100644
  }
  
  void window_net_wm_state_notify( struct x11drv_win_data *data, unsigned long serial, UINT value )
-@@ -1934,7 +3660,7 @@ void window_net_wm_state_notify( struct x11drv_win_data *data, unsigned long ser
+@@ -1934,7 +3669,7 @@ void window_net_wm_state_notify( struct x11drv_win_data *data, unsigned long ser
          return;
  
      /* send any pending changes from the desired state */
@@ -2785,7 +2794,7 @@ index 1411401d56c3..a1f07cfa342a 100644
  }
  
  void window_wm_hints_notify( struct x11drv_win_data *data, unsigned long serial, const XWMHints *value )
-@@ -1966,7 +3692,8 @@ void window_mwm_hints_notify( struct x11drv_win_data *data, unsigned long serial
+@@ -1966,7 +3701,8 @@ void window_mwm_hints_notify( struct x11drv_win_data *data, unsigned long serial
          return;
  
      /* send any pending changes from the desired state */
@@ -2795,7 +2804,7 @@ index 1411401d56c3..a1f07cfa342a 100644
  }
  
  void window_wm_normal_hints_notify( struct x11drv_win_data *data, unsigned long serial, const XSizeHints *value )
-@@ -1983,19 +3710,26 @@ void window_wm_normal_hints_notify( struct x11drv_win_data *data, unsigned long
+@@ -1983,19 +3719,26 @@ void window_wm_normal_hints_notify( struct x11drv_win_data *data, unsigned long
                           current, expected, prefix, received, NULL );
  }
  
@@ -2826,7 +2835,7 @@ index 1411401d56c3..a1f07cfa342a 100644
      {
          WARN( "%spreserving delayed config %s\n", prefix, wine_dbgstr_rect(desired) );
          desired = pending;
-@@ -2007,16 +3741,19 @@ void window_configure_notify( struct x11drv_win_data *data, unsigned long serial
+@@ -2007,16 +3750,19 @@ void window_configure_notify( struct x11drv_win_data *data, unsigned long serial
      data->pending_state.above = FALSE; /* allow requesting it again */
  
      /* send any pending changes from the desired state */
@@ -2848,7 +2857,7 @@ index 1411401d56c3..a1f07cfa342a 100644
  
      current_hwnd = hwnd_from_window( data->display, value );
      pending_hwnd = hwnd_from_window( data->display, *pending );
-@@ -2027,7 +3764,20 @@ void net_active_window_notify( unsigned long serial, Window value, Time time )
+@@ -2027,7 +3773,20 @@ void net_active_window_notify( unsigned long serial, Window value, Time time )
                                current, expected, "", received, NULL ))
          return;
  
@@ -2870,7 +2879,7 @@ index 1411401d56c3..a1f07cfa342a 100644
  }
  
  Window get_net_active_window( Display *display )
-@@ -2063,6 +3813,10 @@ static BOOL window_set_pending_activate( HWND hwnd, BOOL *withdrawn )
+@@ -2063,6 +3822,10 @@ static BOOL window_set_pending_activate( HWND hwnd, BOOL *withdrawn )
      BOOL pending;
  
      if (!(data = get_win_data( hwnd ))) return FALSE;
@@ -2881,7 +2890,7 @@ index 1411401d56c3..a1f07cfa342a 100644
      if ((pending = !!data->wm_state_serial)) data->pending_state.activate = TRUE;
      *withdrawn = data->pending_state.wm_state == WithdrawnState;
      release_win_data( data );
-@@ -2075,26 +3829,12 @@ void set_net_active_window( HWND hwnd, HWND previous )
+@@ -2075,26 +3838,12 @@ void set_net_active_window( HWND hwnd, HWND previous )
      struct x11drv_thread_data *data = x11drv_thread_data();
      BOOL withdrawn = FALSE;
      Window window;
@@ -2909,7 +2918,7 @@ index 1411401d56c3..a1f07cfa342a 100644
      data->net_active_window_serial = NextRequest( data->display );
  
      if (withdrawn)
-@@ -2107,8 +3847,7 @@ void set_net_active_window( HWND hwnd, HWND previous )
+@@ -2107,8 +3856,7 @@ void set_net_active_window( HWND hwnd, HWND previous )
      data->pending_state.net_active_window = window;
  
      TRACE( "requesting _NET_ACTIVE_WINDOW %p/%lx serial %lu\n", hwnd, window, data->net_active_window_serial );
@@ -2919,7 +2928,7 @@ index 1411401d56c3..a1f07cfa342a 100644
  }
  
  BOOL window_is_reparenting( HWND hwnd )
-@@ -2149,13 +3888,26 @@ void make_window_embedded( struct x11drv_win_data *data )
+@@ -2149,13 +3897,26 @@ void make_window_embedded( struct x11drv_win_data *data )
  {
      /* the window cannot be mapped before being embedded */
      window_set_wm_state( data, WithdrawnState, FALSE );
@@ -2947,7 +2956,7 @@ index 1411401d56c3..a1f07cfa342a 100644
  /***********************************************************************
   *		sync_window_position
   *
-@@ -2166,9 +3918,14 @@ static void sync_window_position( struct x11drv_win_data *data, UINT swp_flags,
+@@ -2166,9 +3927,14 @@ static void sync_window_position( struct x11drv_win_data *data, UINT swp_flags,
      DWORD style = NtUserGetWindowLongW( data->hwnd, GWL_STYLE );
      DWORD ex_style = NtUserGetWindowLongW( data->hwnd, GWL_EXSTYLE );
      RECT new_rect, window_rect;
@@ -2964,7 +2973,7 @@ index 1411401d56c3..a1f07cfa342a 100644
  
      if (!(swp_flags & SWP_NOZORDER) || (swp_flags & SWP_SHOWWINDOW))
      {
-@@ -2176,23 +3933,31 @@ static void sync_window_position( struct x11drv_win_data *data, UINT swp_flags,
+@@ -2176,23 +3942,31 @@ static void sync_window_position( struct x11drv_win_data *data, UINT swp_flags,
          HWND prev = NtUserGetWindowRelative( data->hwnd, GW_HWNDPREV );
          while (prev && !(NtUserGetWindowLongW( prev, GWL_STYLE ) & WS_VISIBLE))
              prev = NtUserGetWindowRelative( prev, GW_HWNDPREV );
@@ -3004,7 +3013,7 @@ index 1411401d56c3..a1f07cfa342a 100644
  }
  
  
-@@ -2349,6 +4114,7 @@ void detach_client_window( struct x11drv_win_data *data, Window client_window )
+@@ -2349,6 +4123,7 @@ void detach_client_window( struct x11drv_win_data *data, Window client_window )
  void attach_client_window( struct x11drv_win_data *data, Window client_window )
  {
      if (data->client_window == client_window || !client_window) return;
@@ -3012,7 +3021,7 @@ index 1411401d56c3..a1f07cfa342a 100644
  
      TRACE( "%p/%lx attaching client window %lx\n", data->hwnd, data->whole_window, client_window );
  
-@@ -2440,6 +4206,87 @@ Window create_client_window( HWND hwnd, RECT client_rect, const XVisualInfo *vis
+@@ -2440,6 +4215,87 @@ Window create_client_window( HWND hwnd, RECT client_rect, const XVisualInfo *vis
   *
   * Create the whole X window for a given window
   */
@@ -3100,7 +3109,7 @@ index 1411401d56c3..a1f07cfa342a 100644
  static void create_whole_window( struct x11drv_win_data *data )
  {
      int cx, cy, mask;
-@@ -2450,13 +4297,9 @@ static void create_whole_window( struct x11drv_win_data *data )
+@@ -2450,13 +4306,9 @@ static void create_whole_window( struct x11drv_win_data *data )
      DWORD layered_flags;
      HRGN win_rgn;
      POINT pos;
@@ -3116,7 +3125,7 @@ index 1411401d56c3..a1f07cfa342a 100644
      data->shaped = (win_rgn != 0);
  
      if (data->vis.visualid != default_visual.visualid)
-@@ -2466,39 +4309,49 @@ static void create_whole_window( struct x11drv_win_data *data )
+@@ -2466,39 +4318,49 @@ static void create_whole_window( struct x11drv_win_data *data )
      mask = get_window_attributes( data, &attr ) | CWOverrideRedirect;
      attr.override_redirect = !data->managed;
  
@@ -3177,7 +3186,7 @@ index 1411401d56c3..a1f07cfa342a 100644
  
      XFlush( data->display );  /* make sure the window exists before we start painting to it */
  
-@@ -2506,6 +4359,115 @@ done:
+@@ -2506,6 +4368,116 @@ done:
      if (win_rgn) NtGdiDeleteObjectApp( win_rgn );
  }
  
@@ -3270,6 +3279,7 @@ index 1411401d56c3..a1f07cfa342a 100644
 +    }
 +    reset_window_wm_state( data );
 +    data->desired_state.rect = data->pending_state.rect = data->current_state.rect = data->rects.visible;
++    data->user_time = -1;  /* not set on the new window yet */
 +    set_initial_wm_hints( data->display, get_wm_window( data ) );
 +    init_frame_sync( data );
 +    set_wm_hints( data );
@@ -3293,7 +3303,7 @@ index 1411401d56c3..a1f07cfa342a 100644
  
  /**********************************************************************
   *		destroy_whole_window
-@@ -2515,6 +4477,9 @@ done:
+@@ -2515,6 +4487,9 @@ done:
  static void destroy_whole_window( struct x11drv_win_data *data, BOOL already_destroyed )
  {
      TRACE( "win %p xwin %lx/%lx\n", data->hwnd, data->whole_window, data->client_window );
@@ -3303,7 +3313,7 @@ index 1411401d56c3..a1f07cfa342a 100644
  
      if (!data->whole_window)
      {
-@@ -2531,31 +4496,30 @@ static void destroy_whole_window( struct x11drv_win_data *data, BOOL already_des
+@@ -2531,31 +4506,30 @@ static void destroy_whole_window( struct x11drv_win_data *data, BOOL already_des
              XDestroyWindow( data->display, data->whole_window );
          }
      }
@@ -3349,7 +3359,7 @@ index 1411401d56c3..a1f07cfa342a 100644
  
      /* It's possible that we are in a different thread, when called from
       * set_window_visual, and about to recreate the window. In this case
-@@ -2570,6 +4534,38 @@ static void destroy_whole_window( struct x11drv_win_data *data, BOOL already_des
+@@ -2570,6 +4544,38 @@ static void destroy_whole_window( struct x11drv_win_data *data, BOOL already_des
      }
  }
  
@@ -3388,7 +3398,7 @@ index 1411401d56c3..a1f07cfa342a 100644
  
  /**********************************************************************
   *		set_window_visual
-@@ -2601,12 +4597,18 @@ void set_window_visual( struct x11drv_win_data *data, const XVisualInfo *vis, BO
+@@ -2601,12 +4607,18 @@ void set_window_visual( struct x11drv_win_data *data, const XVisualInfo *vis, BO
   */
  void X11DRV_SetWindowText( HWND hwnd, LPCWSTR text )
  {
@@ -3407,7 +3417,7 @@ index 1411401d56c3..a1f07cfa342a 100644
          XFlush( display );
      }
  }
-@@ -2626,6 +4628,16 @@ void X11DRV_SetWindowStyle( HWND hwnd, INT offset, STYLESTRUCT *style )
+@@ -2626,6 +4638,16 @@ void X11DRV_SetWindowStyle( HWND hwnd, INT offset, STYLESTRUCT *style )
      if (hwnd == NtUserGetDesktopWindow()) return;
      if (!(data = get_win_data( hwnd ))) return;
      if (!data->whole_window) goto done;
@@ -3424,7 +3434,7 @@ index 1411401d56c3..a1f07cfa342a 100644
  
      if (offset == GWL_STYLE && (changed & WS_DISABLED))
      {
-@@ -2639,12 +4651,20 @@ void X11DRV_SetWindowStyle( HWND hwnd, INT offset, STYLESTRUCT *style )
+@@ -2639,12 +4661,20 @@ void X11DRV_SetWindowStyle( HWND hwnd, INT offset, STYLESTRUCT *style )
          {
              data->layered = FALSE;
              set_window_visual( data, &default_visual, FALSE );
@@ -3447,7 +3457,7 @@ index 1411401d56c3..a1f07cfa342a 100644
      if (flush) XFlush( data->display );
  done:
      release_win_data( data );
-@@ -2662,6 +4682,8 @@ void X11DRV_DestroyWindow( HWND hwnd )
+@@ -2662,6 +4692,8 @@ void X11DRV_DestroyWindow( HWND hwnd )
      if (!(data = get_win_data( hwnd ))) return;
  
      destroy_whole_window( data, FALSE );
@@ -3456,7 +3466,7 @@ index 1411401d56c3..a1f07cfa342a 100644
      if (thread_data->last_focus == hwnd) thread_data->last_focus = 0;
      if (thread_data->last_xic_hwnd == hwnd) thread_data->last_xic_hwnd = 0;
      if (data->icon_pixmap) XFreePixmap( gdi_display, data->icon_pixmap );
-@@ -2669,6 +4691,7 @@ void X11DRV_DestroyWindow( HWND hwnd )
+@@ -2669,6 +4701,7 @@ void X11DRV_DestroyWindow( HWND hwnd )
      if (data->parent) host_window_release( data->parent );
      free( data->icon_bits );
      XDeleteContext( gdi_display, (XID)hwnd, win_data_context );
@@ -3464,7 +3474,7 @@ index 1411401d56c3..a1f07cfa342a 100644
      release_win_data( data );
      free( data );
  }
-@@ -2812,7 +4835,6 @@ BOOL X11DRV_CreateWindow( HWND hwnd )
+@@ -2812,7 +4845,6 @@ BOOL X11DRV_CreateWindow( HWND hwnd )
                                             CWOverrideRedirect | CWEventMask, &attr );
          XFlush( data->display );
          NtUserSetProp( hwnd, clip_window_prop, (HANDLE)data->clip_window );
@@ -3472,7 +3482,7 @@ index 1411401d56c3..a1f07cfa342a 100644
      }
      return TRUE;
  }
-@@ -2855,7 +4877,11 @@ void set_window_parent( struct x11drv_win_data *data, Window parent )
+@@ -2855,7 +4887,11 @@ void set_window_parent( struct x11drv_win_data *data, Window parent )
      if (data->parent)
      {
          RECT rect = data->rects.visible;
@@ -3484,7 +3494,7 @@ index 1411401d56c3..a1f07cfa342a 100644
          host_window_configure_child( data->parent, data->whole_window, rect, FALSE );
      }
      data->parent_invalid = 0;
-@@ -2988,6 +5014,25 @@ static void get_systray_visual_info( Display *display, Window systray_window, XV
+@@ -2988,6 +5024,25 @@ static void get_systray_visual_info( Display *display, Window systray_window, XV
  }
  
  
@@ -3510,7 +3520,7 @@ index 1411401d56c3..a1f07cfa342a 100644
  /***********************************************************************
   *              SystrayDockInsert   (X11DRV.@)
   */
-@@ -2995,7 +5040,6 @@ BOOL X11DRV_SystrayDockInsert( HWND hwnd, UINT cx, UINT cy, void *icon )
+@@ -2995,7 +5050,6 @@ BOOL X11DRV_SystrayDockInsert( HWND hwnd, UINT cx, UINT cy, void *icon )
  {
      Display *display = thread_init_display();
      Window systray_window, window;
@@ -3518,7 +3528,7 @@ index 1411401d56c3..a1f07cfa342a 100644
      XVisualInfo visual;
      struct x11drv_win_data *data;
  
-@@ -3014,19 +5058,7 @@ BOOL X11DRV_SystrayDockInsert( HWND hwnd, UINT cx, UINT cy, void *icon )
+@@ -3014,19 +5068,7 @@ BOOL X11DRV_SystrayDockInsert( HWND hwnd, UINT cx, UINT cy, void *icon )
  
      TRACE_(systray)( "icon window %p/%lx\n", hwnd, window );
  
@@ -3539,7 +3549,7 @@ index 1411401d56c3..a1f07cfa342a 100644
      return TRUE;
  }
  
-@@ -3088,7 +5120,7 @@ void X11DRV_GetDC( HDC hdc, HWND hwnd, HWND top, const RECT *win_rect,
+@@ -3088,7 +5130,7 @@ void X11DRV_GetDC( HDC hdc, HWND hwnd, HWND top, const RECT *win_rect,
      else
      {
          escape.drawable = X11DRV_get_whole_window( top );
@@ -3548,7 +3558,7 @@ index 1411401d56c3..a1f07cfa342a 100644
      }
  
      if (!escape.drawable) return; /* don't create a GC for foreign windows */
-@@ -3197,6 +5229,7 @@ void X11DRV_SetParent( HWND hwnd, HWND parent, HWND old_parent )
+@@ -3197,6 +5239,7 @@ void X11DRV_SetParent( HWND hwnd, HWND parent, HWND old_parent )
          {
              /* destroy the old X windows */
              destroy_whole_window( data, FALSE );
@@ -3556,7 +3566,7 @@ index 1411401d56c3..a1f07cfa342a 100644
          }
      }
      else  /* new top level window */
-@@ -3219,6 +5252,17 @@ BOOL X11DRV_WindowPosChanging( HWND hwnd, UINT swp_flags, BOOL shaped, const str
+@@ -3219,6 +5262,17 @@ BOOL X11DRV_WindowPosChanging( HWND hwnd, UINT swp_flags, BOOL shaped, const str
      TRACE( "hwnd %p, swp_flags %#x, shaped %u, rects %s\n", hwnd, swp_flags, shaped, debugstr_window_rects( rects ) );
  
      if (!data && !(data = X11DRV_create_win_data( hwnd, rects ))) return FALSE; /* use default surface */
@@ -3574,7 +3584,7 @@ index 1411401d56c3..a1f07cfa342a 100644
      data->shaped = shaped;
  
      ret = !!data->whole_window; /* use default surface if we don't have a window */
-@@ -3279,12 +5323,12 @@ BOOL X11DRV_GetWindowStyleMasks( HWND hwnd, UINT style, UINT ex_style, UINT *sty
+@@ -3279,12 +5333,12 @@ BOOL X11DRV_GetWindowStyleMasks( HWND hwnd, UINT style, UINT ex_style, UINT *sty
  }
  
  
@@ -3589,7 +3599,7 @@ index 1411401d56c3..a1f07cfa342a 100644
      }
      return WithdrawnState;
  }
-@@ -3298,19 +5342,101 @@ void X11DRV_WindowPosChanged( HWND hwnd, HWND insert_after, HWND owner_hint, UIN
+@@ -3298,19 +5352,101 @@ void X11DRV_WindowPosChanged( HWND hwnd, HWND insert_after, HWND owner_hint, UIN
  {
      struct x11drv_win_data *data;
      UINT ex_style = NtUserGetWindowLongW( hwnd, GWL_EXSTYLE ), new_style = NtUserGetWindowLongW( hwnd, GWL_STYLE );
@@ -3695,7 +3705,7 @@ index 1411401d56c3..a1f07cfa342a 100644
  
      TRACE( "win %p/%lx new_rects %s style %08x flags %08x\n", hwnd, data->whole_window,
             debugstr_window_rects(new_rects), new_style, swp_flags );
-@@ -3339,13 +5465,35 @@ void X11DRV_WindowPosChanged( HWND hwnd, HWND insert_after, HWND owner_hint, UIN
+@@ -3339,13 +5475,35 @@ void X11DRV_WindowPosChanged( HWND hwnd, HWND insert_after, HWND owner_hint, UIN
          return;
      }
  
@@ -3732,7 +3742,7 @@ index 1411401d56c3..a1f07cfa342a 100644
          if (data->shaped)
          {
              int old_x_offset = old_rects.window.left - old_rects.visible.left;
-@@ -3358,21 +5506,90 @@ void X11DRV_WindowPosChanged( HWND hwnd, HWND insert_after, HWND owner_hint, UIN
+@@ -3358,21 +5516,90 @@ void X11DRV_WindowPosChanged( HWND hwnd, HWND insert_after, HWND owner_hint, UIN
          }
  #endif
      }
@@ -3825,7 +3835,7 @@ index 1411401d56c3..a1f07cfa342a 100644
      if (was_fullscreen) NtUserClipCursor( NULL );
  }
  
-@@ -3402,6 +5619,10 @@ UINT X11DRV_ShowWindow( HWND hwnd, INT cmd, RECT *rect, UINT swp )
+@@ -3402,6 +5629,10 @@ UINT X11DRV_ShowWindow( HWND hwnd, INT cmd, RECT *rect, UINT swp )
      struct x11drv_win_data *data = get_win_data( hwnd );
  
      if (!data || !data->whole_window) goto done;
@@ -3836,7 +3846,7 @@ index 1411401d56c3..a1f07cfa342a 100644
      if (style & WS_MINIMIZE)
      {
          if (((rect->left != -32000 || rect->top != -32000)) && hide_icon( data ))
-@@ -3489,11 +5710,12 @@ void X11DRV_SetLayeredWindowAttributes( HWND hwnd, COLORREF key, BYTE alpha, DWO
+@@ -3489,11 +5720,12 @@ void X11DRV_SetLayeredWindowAttributes( HWND hwnd, COLORREF key, BYTE alpha, DWO
  
      if (data)
      {
@@ -3850,7 +3860,7 @@ index 1411401d56c3..a1f07cfa342a 100644
              XFlush( data->display );
          }
  
-@@ -3525,7 +5747,7 @@ void X11DRV_UpdateLayeredWindow( HWND hwnd, BYTE alpha, UINT flags )
+@@ -3525,7 +5757,7 @@ void X11DRV_UpdateLayeredWindow( HWND hwnd, BYTE alpha, UINT flags )
  
      if (data->whole_window)
      {
@@ -3859,7 +3869,7 @@ index 1411401d56c3..a1f07cfa342a 100644
          XFlush( data->display );
      }
  
-@@ -3546,7 +5768,7 @@ static void taskbar_add_tab( HWND hwnd )
+@@ -3546,7 +5778,7 @@ static void taskbar_add_tab( HWND hwnd )
  
      data->add_taskbar = TRUE;
      data->skip_taskbar = FALSE;
@@ -3868,7 +3878,7 @@ index 1411401d56c3..a1f07cfa342a 100644
      release_win_data( data );
  }
  
-@@ -3563,10 +5785,89 @@ static void taskbar_delete_tab( HWND hwnd )
+@@ -3563,10 +5795,89 @@ static void taskbar_delete_tab( HWND hwnd )
  
      data->skip_taskbar = TRUE;
      data->add_taskbar = FALSE;
@@ -3959,7 +3969,7 @@ index 1411401d56c3..a1f07cfa342a 100644
  /**********************************************************************
   *           X11DRV_WindowMessage   (X11DRV.@)
   */
-@@ -3576,8 +5877,166 @@ LRESULT X11DRV_WindowMessage( HWND hwnd, UINT msg, WPARAM wp, LPARAM lp )
+@@ -3576,8 +5887,166 @@ LRESULT X11DRV_WindowMessage( HWND hwnd, UINT msg, WPARAM wp, LPARAM lp )
  
      switch(msg)
      {
@@ -4126,7 +4136,7 @@ index 1411401d56c3..a1f07cfa342a 100644
      case WM_X11DRV_SET_WIN_REGION:
          if ((data = get_win_data( hwnd )))
          {
-@@ -3642,6 +6101,7 @@ static LRESULT start_screensaver(void)
+@@ -3642,6 +6111,7 @@ static LRESULT start_screensaver(void)
  LRESULT X11DRV_SysCommand( HWND hwnd, WPARAM wparam, LPARAM lparam, const POINT *pos )
  {
      WPARAM hittest = wparam & 0x0f;
@@ -4134,7 +4144,7 @@ index 1411401d56c3..a1f07cfa342a 100644
      int dir;
      struct x11drv_win_data *data;
  
-@@ -3691,7 +6151,8 @@ LRESULT X11DRV_SysCommand( HWND hwnd, WPARAM wparam, LPARAM lparam, const POINT
+@@ -3691,7 +6161,8 @@ LRESULT X11DRV_SysCommand( HWND hwnd, WPARAM wparam, LPARAM lparam, const POINT
          goto failed;
      }
  
@@ -4144,7 +4154,7 @@ index 1411401d56c3..a1f07cfa342a 100644
  
      if (!is_net_supported( x11drv_atom(_NET_WM_MOVERESIZE) ))
      {
-@@ -3699,8 +6160,16 @@ LRESULT X11DRV_SysCommand( HWND hwnd, WPARAM wparam, LPARAM lparam, const POINT
+@@ -3699,8 +6170,16 @@ LRESULT X11DRV_SysCommand( HWND hwnd, WPARAM wparam, LPARAM lparam, const POINT
          goto failed;
      }
  
@@ -4161,7 +4171,7 @@ index 1411401d56c3..a1f07cfa342a 100644
      return 0;
  
  failed:
-@@ -3710,16 +6179,20 @@ failed:
+@@ -3710,16 +6189,20 @@ failed:
  
  void X11DRV_FlashWindowEx( FLASHWINFO *pfinfo )
  {
@@ -4186,7 +4196,7 @@ index 1411401d56c3..a1f07cfa342a 100644
          xev.xclient.message_type = x11drv_atom( _NET_WM_STATE );
          xev.xclient.serial = 0;
          xev.xclient.display = data->display;
-@@ -3732,7 +6205,7 @@ void X11DRV_FlashWindowEx( FLASHWINFO *pfinfo )
+@@ -3732,7 +6215,7 @@ void X11DRV_FlashWindowEx( FLASHWINFO *pfinfo )
          xev.xclient.data.l[4] = 0;
  
          XSendEvent( data->display, DefaultRootWindow( data->display ), False,

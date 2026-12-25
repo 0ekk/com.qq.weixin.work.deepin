@@ -189,3 +189,26 @@ The Actions build (51751284590, release `wine-12.0rc2-4`) differs from build 3 o
 not repeated. In WeCom, with package release 5, the user confirmed the candidate window.
 
 Lesson: Wine loads its own DLLs from its library directory, not from the prefix. Two test runs had used the first version of the DLL, because only the copy in the prefix was new.
+
+### 2026-12-25, three workarounds replaced
+
+Continues the move of fixes into Wine. Each of them replaces a change of WeCom's files or a part of the preloaded library.
+
+1. **Web pages stay blank with CEF 107** (`0005`). Windows makes a copy-on-write page of a program writable when it is written to. Wine keeps calling it copy-on-write (bug 53835, and a `todo_wine` in its
+   test `loader.c`). V8 checks this before it makes its flags read-only, and ends the process. The earlier note that this only happens with the shared copy of `libcef.dll` was wrong: the page stays blank
+   with and without sharing. CEF 129 accepts both answers.
+   Fix: `NtProtectVirtualMemory` reports such a page as writable if the program makes it read-only. Rejected: finding out whether the page was written. `/proc/self/pagemap` cannot tell for sections that are
+   not aligned in the file, because Wine reads them into private memory at once, and 1,662 of Wine's own tests failed. Catching every write is what wine-staging does, but switched off by default. Known limit: a page
+   that was never written is reported as writable too in this one case.
+2. **The mail program takes the focus** (`0012`). It has a transparent topmost tool window of one pixel that only watches the monitors. The patch hands topmost tool windows to the window manager, which gave this
+   one the focus when the active window closed. Now windows of one pixel are left out until they grow. A growing one then took the focus, because the mark "shown without activation" stayed on the
+   old X window when it got a frame. The new frame gets the mark now.
+3. **Files of the drive** (`0003`). Wine has no NTFS streams and makes a file "name:stream". Such a name now gets a leading dot if no file has it already. This is one place in `lookup_unix_name`; a real
+   implementation of streams would be much more code. Known limit as before: when a file is renamed, its streams keep the old name.
+
+Verified with a local build in the image of `ci/Dockerfile`:
+
+- `tests/ime.sh` with both web engines as delivered, with and without sharing: 8 of 8. With release 4 the page in CEF 107 as delivered is blank.
+- Wine's own tests `loader`, `virtual` and `file` of kernel32, 32 and 64 bit, 1.24 million checks: the same failures as with release 4.
+- `tests/focus.sh`, new: with release 4 the helper window gets the focus, now the window behind does. 72 menus of `tests/wine-menutest.c` have the same windows as with release 4.
+- `tests/streams.c`: all passed, without the preloaded library.

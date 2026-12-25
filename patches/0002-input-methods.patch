@@ -1281,7 +1281,7 @@ index 270fdfb40e6d..e1abb156334c 100644
          NtUserCallNoParam(NtUserCallNoParam_DisplayModeChanged);
          return 0;
 diff --git a/dlls/winex11.drv/xim.c b/dlls/winex11.drv/xim.c
-index e1de83e3077c..faced298bf42 100644
+index e1de83e3077c..76f131ca8821 100644
 --- a/dlls/winex11.drv/xim.c
 +++ b/dlls/winex11.drv/xim.c
 @@ -43,8 +43,24 @@ WINE_DEFAULT_DEBUG_CHANNEL(xim);

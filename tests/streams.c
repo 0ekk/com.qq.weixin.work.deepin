@@ -1,5 +1,5 @@
-// Checks wecom-streams.c. Run in Wine with the shim preloaded, in a directory that holds "old.txt" and
-// "old.txt:com.tencent.wedrive.size" with the content "7". Afterwards no visible name may contain ":com.tencent".
+// Does Wine hide the files that stand for NTFS streams? WeCom's drive makes eight of them per download. Run in Wine, in a directory that
+// holds "old.txt" and "old.txt:com.tencent.wedrive.size" with the content "7", as earlier versions left them behind.
 // Needs no Windows headers: clang --target=i686-windows-gnu -ffreestanding -c, then ld -m i386pe -e _start with kernel32.
 typedef void *H; typedef unsigned U; typedef const unsigned short *WS;
 #define F(r) __declspec(dllimport) r __stdcall
@@ -34,9 +34,11 @@ void start(void)
     check("read streams", is(size, "4") && is(md5, "abc") && is(name, "data"));
     check("overwrite", put(size, "55") && is(size, "55"));
     check("attributes", GetFileAttributesW(size) != -1u);
+    check("hidden", GetFileAttributesW(L".\x6587\x4ef6 a.txt:com.tencent.wedrive.size") != -1u);
     check("delete", DeleteFileW(md5) && GetFileAttributesW(md5) == -1u);
-    check("left from an earlier version", is(L"old.txt:com.tencent.wedrive.size", "7"));
-    check("other names with a colon stay", put(L"b.txt:other", "x") && is(L"b.txt:other", "x"));
+    check("left from an earlier version", put(L"old.txt:com.tencent.wedrive.size", "8") && is(L"old.txt:com.tencent.wedrive.size", "8") &&
+          GetFileAttributesW(L".old.txt:com.tencent.wedrive.size") == -1u);
+    check("other streams", put(L"b.txt:Zone.Identifier", "x") && is(L"B.TXT:zone.identifier", "x") && GetFileAttributesW(L".b.txt:Zone.Identifier") != -1u);
     say(bad ? "FAILED\n" : "all passed\n");
     ExitProcess(bad);
 }

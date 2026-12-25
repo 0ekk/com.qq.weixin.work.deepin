@@ -1388,6 +1388,45 @@ index 000000000000..a3a178acee52
 +    native_dialog_run,
 +    native_dialog_get_result,
 +};
+diff --git a/dlls/ntdll/unix/file.c b/dlls/ntdll/unix/file.c
+index d99a9a1033db..e3cb07e4d58f 100644
+--- a/dlls/ntdll/unix/file.c
++++ b/dlls/ntdll/unix/file.c
+@@ -3302,7 +3302,8 @@ static NTSTATUS lookup_unix_name( int root_fd, OBJECT_ATTRIBUTES *attr, UNICODE_
+     while (name_len)
+     {
+         const WCHAR *end, *next;
+-        WCHAR *reparse_name;
++        WCHAR *reparse_name, stream[MAX_DIR_ENTRY_LEN];
++        BOOL is_stream = FALSE;
+ 
+         end = name;
+         while (end < name + name_len && *end != '\\') end++;
+@@ -3322,8 +3323,23 @@ static NTSTATUS lookup_unix_name( int root_fd, OBJECT_ATTRIBUTES *attr, UNICODE_
+ 
+         status = find_file_in_dir( root_fd, unix_name, pos, name, end - name, is_unix );
+ 
++        /* We have no alternate data streams, "file:stream" is a file of its own. Hide it with a leading dot. */
++        if (status == STATUS_OBJECT_NAME_NOT_FOUND && !name_len && !is_unix && *name != '.' &&
++            end - name < MAX_DIR_ENTRY_LEN)
++        {
++            for (ptr = name; ptr < end && *ptr != ':'; ptr++) ;
++            if ((is_stream = ptr < end))
++            {
++                stream[0] = '.';
++                memcpy( stream + 1, name, (end - name) * sizeof(WCHAR) );
++                next = end = stream + 1 + (end - name);
++                name = stream;
++                status = find_file_in_dir( root_fd, unix_name, pos, name, end - name, FALSE );
++            }
++        }
++
+         /* try to resolve it as a reparse point */
+-        if (status == STATUS_OBJECT_NAME_NOT_FOUND && (reparse_name = malloc( (end - name + 1) * sizeof(WCHAR) )))
++        if (status == STATUS_OBJECT_NAME_NOT_FOUND && !is_stream && (reparse_name = malloc( (end - name + 1) * sizeof(WCHAR) )))
+         {
+             int reparse_fd;
+ 
 diff --git a/dlls/ole32/clipboard.c b/dlls/ole32/clipboard.c
 index 749dd03c3e66..198219fc6fba 100644
 --- a/dlls/ole32/clipboard.c

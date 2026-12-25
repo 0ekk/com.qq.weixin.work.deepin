@@ -1,5 +1,5 @@
 diff --git a/dlls/ntdll/unix/virtual.c b/dlls/ntdll/unix/virtual.c
-index 8faaac8be355..6fb948179525 100644
+index 8faaac8be355..82f9e024895a 100644
 --- a/dlls/ntdll/unix/virtual.c
 +++ b/dlls/ntdll/unix/virtual.c
 @@ -89,6 +89,7 @@
@@ -87,6 +87,17 @@ index 8faaac8be355..6fb948179525 100644
                                         &shared_fd, &shared_needs_close, NULL, NULL ))))
      {
          if (needs_close) close( unix_fd );
+@@ -5483,6 +5522,10 @@ NTSTATUS WINAPI NtProtectVirtualMemory( HANDLE process, PVOID *addr_ptr, SIZE_T
+         if (get_committed_size( view, base, size, &vprot, VPROT_COMMITTED ) >= size && (vprot & VPROT_COMMITTED))
+         {
+             old = get_win32_prot( vprot, view->protect );
++            /* Windows makes a copy-on-write page writable when it is written to, and V8 checks that before it protects its flags.
++             * We do not notice the write, but there must have been one if a program now makes its data read-only. */
++            if ((view->protect & SEC_IMAGE) && (vprot & VPROT_WRITECOPY) && new_prot == PAGE_READONLY)
++                old = get_win32_prot( vprot ^ (VPROT_WRITECOPY | VPROT_WRITE), view->protect );
+             status = set_protection( view, base, size, new_prot );
+         }
+         else status = STATUS_NOT_COMMITTED;
 diff --git a/include/wine/cef_image_cache.h b/include/wine/cef_image_cache.h
 new file mode 100644
 index 000000000000..9f2cc9eb762d
