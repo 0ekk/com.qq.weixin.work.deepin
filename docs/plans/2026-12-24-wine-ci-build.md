@@ -22,8 +22,8 @@ Stages of the whole project: (1) Wine, (2) the Windows prefix (runtimes, fonts, 
 
 ## Decisions
 
-- **Faults in Wine are fixed in the patches.** A fix outside of Wine has to undo Wine's work from a second X connection. The workarounds in the shim (`clip_caption` and
-  `wecom-caption.c`) are to move into the patches later; they stayed outside for the first package, because the user had tested them as they are.
+- **Faults in Wine are fixed in the patches.** A fix outside of Wine has to undo Wine's work from a second X connection. The workarounds that
+  the first package kept outside, because the user had tested them as they were, are in the patches since 2026-12-26.
 - **A missing optional library fails the build.** Without CUPS, SDL2, unixODBC, Xxf86vm or Valgrind the build succeeds but lacks functions, for example printing.
   `ci/build-wine.sh` therefore requires CUPS and Xxf86vm.
 - **No redistribution of WeCom, Microsoft runtimes or fonts.** They are downloaded from the vendors on the user's machine. Artifacts and releases of a public
@@ -238,3 +238,20 @@ Verified with a local build:
 - `tests/streams.js` with `WXDrive.exe`, which is Node.js: the drive's way to read and write works, size and time of the file do not change, the directory shows no other names. With release 5 the data was lost after a move.
 - The drive gets a change event for the file. Its code compares size and time before it uploads anything, and these do not change.
 - Wine's tests `file`, `change`, `volume` and `process` of kernel32, `file`, `directory`, `change` and `info` of ntdll, `file` of kernelbase, 32 and 64 bit: the same results as with release 5, no failures.
+
+### 2026-12-26, title strips and corners
+
+The last two workarounds for windows move from the preloaded library into `winex11` (`0012`). The library watched the windows of Wine from a thread and an X connection of its own, had to guess which window is a
+title strip, and compared pixels to find out whether something had changed. Wine knows all of this.
+
+1. **Strips show old contents.** A strip shows a blended copy of the window below it. Wine renewed it only when it had drawn into that window itself, not after drawing by a child window or another process. Now the
+   thread of the window gets an event from the X damage extension (`watch_owned_caption`, `damage_notify_event` in `xrender.c`) and blends the strip again if the drawing touches it. This cannot repeat itself, because
+   blending draws only into the strip. The three functions of `libXdamage.so.1` are loaded at run time and declared in the source, because the build image has no header for them; without the library the strips behave as before.
+2. **White corners.** A strip gets the shape of its window as its clip shape whenever that shape changes (`sync_caption_clip`, called by `update_frame_input`), and loses it when the window has none, for example maximized.
+
+Verified with a local build, without the preloaded library:
+
+- `tests/caption.sh`, new: 10 of 10 steps right, among them growing without round corners and shrinking again. With release 6 nine of them fail.
+- `tests/hang.sh`, new, runs `tests/wine-hangtest.c` without and with strips: 400 of 400 windows in 33 s and 37 s, with release 6 33 s and 38 s.
+- 72 menus of `tests/wine-menutest.c`: the same windows as with release 6. `tests/focus.sh` 3 of 3.
+- The client at its login window uses as much CPU time as before (0.2 s in 20 s). `tests/restart.sh` 8 of 8.

@@ -1,6 +1,6 @@
-// Checks wecom-caption.c. A main window with a 28 pixels high layered strip on top, like WeCom's window with its tabs. What is drawn
+// For caption.sh. A main window with a 28 pixels high layered strip on top, like WeCom's window with its tabs. What is drawn
 // below the strip has to show through it, also after a window of another process was put into the main window, which makes Wine draw
-// without a buffer. Prints "WINDOW-PHASE COLOUR"; the caller then compares the colour of the strip with the expected one.
+// without a buffer. Then the window grows and loses its round corners, as when it is maximized, and gets them back. Prints "PHASE COLOUR WIDTH CORNERS".
 // Needs no Windows headers: clang --target=i686-windows-gnu -ffreestanding -c, then ld -m i386pe -e _start with kernel32, user32, gdi32.
 // Run with WINE_X11_OWNED_FRAME=1 WINE_X11_FRAME_ATTACHED_CLASSES=CaptionStrip WINE_X11_FRAME_CAPTION_CLASSES=CaptionStrip.
 typedef void *H; typedef unsigned U; typedef int I;
@@ -21,9 +21,17 @@ static I __stdcall proc(H w, U m, U a, I b)
 }
 static void pump(U ms) { U t = GetTickCount(); I m[8]; do { while (PeekMessageA(m, 0, 0, 0, 1)) DispatchMessageA(m); Sleep(2); } while (GetTickCount() - t < ms); }
 static void say(const char *s) { U n = 0, k; while (s[n]) n++; WriteFile(GetStdHandle(-11), s, n, &k, 0); pump(1500); }
+static void draw_strip(H strip, I width)
+{
+    struct bih b = {40, width, -28, 1, 32}; U *px; H dc = CreateCompatibleDC(0), bm = CreateDIBSection(dc, &b, 0, (void **)&px, 0, 0);
+    I i, pos[2] = {200, 200}, size[2] = {width, 28}, src[2]; unsigned char bf[4] = {0, 0, 255, 1};
+    src[0] = src[1] = 0;
+    for (i = 0; i < width * 28; i++) px[i] = i % width > width - 40 ? 0xffffffff : 0x01000000;  // buttons on the right, the rest nearly transparent
+    SelectObject(dc, bm); UpdateLayeredWindow(strip, 0, pos, size, dc, src, 0, bf, 2);
+}
 void start(void)
 {
-    char *c = GetCommandLineA(), exe[260], cmd[300]; H inst = GetModuleHandleA(0); U parent = 0, i, n; static struct bih b = {40, 600, -28, 1, 32}; U *px;
+    char *c = GetCommandLineA(), exe[260], cmd[300]; H inst = GetModuleHandleA(0); U parent = 0, i, n;
     struct wc k = {0, proc, 0, 0, inst, 0, 0, 0, 0, "CaptionBody"}, s = {0, DefWindowProcA, 0, 0, inst, 0, 0, 0, 0, "CaptionStrip"}, o = {0, proc, 0, 0, inst, 0, 0, 0, 0, "CaptionOther"};
     RegisterClassA(&k); RegisterClassA(&s); RegisterClassA(&o);
     while (*c) c++;
@@ -35,21 +43,22 @@ void start(void)
     SetWindowRgn(body, CreateRoundRectRgn(0, 0, 641, 481, 8, 8), 1); SetWindowPos(body, 0, 200, 200, 600, 400, 0x44); SetWindowRgn(body, CreateRoundRectRgn(0, 0, 601, 401, 8, 8), 1);
     H child = CreateWindowExA(0, "CaptionBody", "", 0x50000000, 0, 0, 600, 60, body, 0, inst, 0);
     pump(300);
-    H strip = CreateWindowExA(0x80080, "CaptionStrip", "", 0x90000000, 200, 200, 600, 28, body, 0, inst, 0), dc = CreateCompatibleDC(0), bm = CreateDIBSection(dc, &b, 0, (void **)&px, 0, 0);
-    I pos[2] = {200, 200}, size[2] = {600, 28}, src[2] = {0, 0}; unsigned char bf[4] = {0, 0, 255, 1};
-    for (i = 0; i < 600 * 28; i++) px[i] = i % 600 > 560 ? 0xffffffff : 0x01000000;  // buttons on the right, the rest nearly transparent
-    SelectObject(dc, bm); UpdateLayeredWindow(strip, 0, pos, size, dc, src, 0, bf, 2);
-    say("buffered red\n");
-    colour = 0x00ff00; InvalidateRect(child, 0, 0); say("buffered green\n");
+    H strip = CreateWindowExA(0x80080, "CaptionStrip", "", 0x90000000, 200, 200, 600, 28, body, 0, inst, 0);
+    draw_strip(strip, 600);
+    say("buffered red 600 round\n");
+    colour = 0x00ff00; InvalidateRect(child, 0, 0); say("buffered green 600 round\n");
     n = GetModuleFileNameA(0, exe, 260); cmd[0] = '"'; for (i = 0; i < n; i++) cmd[i + 1] = exe[i]; cmd[n + 1] = '"'; cmd[n + 2] = ' ';
     for (i = 0; i < 8; i++) cmd[n + 3 + i] = "0123456789abcdef"[(U)body >> (28 - 4 * i) & 15];
     cmd[n + 11] = 0;
     static U si[17] = {68}; H pi[4]; CreateProcessA(0, cmd, 0, 0, 0, 0, 0, 0, si, pi); pump(2500);
     SetWindowPos(body, 0, 0, 0, 0, 0, 0x37); pump(300);  // a new frame makes Wine look for windows of other processes
-    colour = 0x0000ff; InvalidateRect(child, 0, 0); say("direct red\n");
-    colour = 0x00ff00; InvalidateRect(child, 0, 0); say("direct green\n");
-    H other = FindWindowExA(body, 0, "CaptionOther", 0); SetWindowPos(other, 0, 0, 0, 600, 100, 0); say("other-process blue\n");
-    PostMessageA(other, 0x400, 0x0000ff, 0); say("other-process red\n");
-    for (i = 0; i < 100; i++) { InvalidateRect(body, 0, 0); pump(10); } say("steady red\n");  // drawing the same again must not redraw the strip
+    colour = 0x0000ff; InvalidateRect(child, 0, 0); say("direct red 600 round\n");
+    colour = 0x00ff00; InvalidateRect(child, 0, 0); say("direct green 600 round\n");
+    H other = FindWindowExA(body, 0, "CaptionOther", 0); SetWindowPos(other, 0, 0, 0, 600, 100, 0); say("other-process blue 600 round\n");
+    PostMessageA(other, 0x400, 0x0000ff, 0); say("other-process red 600 round\n");
+    for (i = 0; i < 100; i++) { InvalidateRect(body, 0, 0); pump(10); } say("steady red 600 round\n");  // drawing the same again must not redraw the strip
+    SetWindowRgn(body, 0, 1); SetWindowPos(body, 0, 200, 200, 800, 500, 0x14); SetWindowPos(child, 0, 0, 0, 800, 60, 0x14); SetWindowPos(other, 0, 0, 0, 800, 100, 0x14); SetWindowPos(strip, 0, 200, 200, 800, 28, 0x14); draw_strip(strip, 800); say("maximized red 800 square\n");
+    PostMessageA(other, 0x400, 0x00ff00, 0); say("maximized green 800 square\n");
+    SetWindowRgn(body, CreateRoundRectRgn(0, 0, 601, 401, 8, 8), 1); SetWindowPos(body, 0, 200, 200, 600, 400, 0x14); SetWindowPos(strip, 0, 200, 200, 600, 28, 0x14); draw_strip(strip, 600); say("restored green 600 round\n");
     ShowWindow(child, 0); TerminateProcess(pi[0], 0); ExitProcess(0);
 }

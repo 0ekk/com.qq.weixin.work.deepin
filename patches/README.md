@@ -14,6 +14,8 @@ Changed since then:
 | 0003 | NTFS streams, "file:stream", are kept in extended attributes of the file, in the format of Samba (`find_stream` in `ntdll`, `open_stream` and `close_stream` in wineserver) |
 | 0005 | A data page that a program makes read-only was writable before, not copy-on-write; V8 checks that (`NtProtectVirtualMemory`, Wine bug 53835) |
 | 0012 | The window manager does not get tool windows of one pixel, which would take the focus (`is_window_managed`); a new frame keeps the mark that it must not take the focus (`sync_owned_frame`) |
+| 0012 | A title strip is blended again when a child window or another process has drawn below it (`watch_owned_caption`, with libXdamage) |
+| 0012 | A title strip has the round corners of its window (`sync_caption_clip`) |
 | 0012 | The input shape of a frame follows the size and the bounding shape of the windows inside (`sync_frame_input`) |
 | 0012 | A popup that becomes managed by its activation gets its frame at once (`data->managed` in `sync_owned_frame`) |
 | 0013 | Calls that a process executes for another one end when it ends (`running_apc`, `thread_cancel_calls` in wineserver) |
