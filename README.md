@@ -95,9 +95,9 @@ Until you do this, programs running as your user can trigger a screen capture th
 | File | Purpose |
 | --- | --- |
 | `patches/`, `ci/` | Our Wine: patches and the build on GitHub Actions |
-| `extract-client.sh`, `patch-client.py` | Unpack Tencent's installer and change a few bytes that do not work under Wine |
+| `extract-client.sh` | Unpack Tencent's installer. No file of WeCom is changed |
 | `wine-wecom`, `settings.reg`, `xresources` | Start script and the settings it applies |
-| `wecom-share-shim.c`, `wecom-streams.c`, `wecom-caption.c` | Library preloaded into Wine: screen sharing, downloads, title bars |
+| `wecom-share-shim.c`, `wecom-caption.c` | Library preloaded into Wine: screen sharing, title bars |
 | `wecom-share-helper` | Gets the picture from the desktop (user service `wecom-share.service`) |
 | `wecom-share.tmpfiles` | Keeps Wine's sockets out of the periodic `/tmp` cleanup |
 

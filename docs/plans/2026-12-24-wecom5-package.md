@@ -20,7 +20,7 @@ ID that every user then shares.
    prefer Microsoft's versions; without that Wine takes its own incomplete ones even when a program has a copy next to it.
 4. **Fonts**: from the distribution's packages (Source Han Sans CN and Serif CN), not bundled. Documents use Microsoft's fonts
    when the system has them, otherwise Liberation and Carlito, which have the same widths.
-5. **Our fixes** stay outside Wine:
+5. **Our fixes**: faults of Wine are fixed in the patches. These stay outside Wine:
    - Screen sharing and window corners: the preloaded shim. The title bar's clip follows the body's shape. Wine sets
      that shape on two X connections, so both are followed.
    - Font weight: `FREETYPE_PROPERTIES=cff:no-stem-darkening=0`. FreeType draws Source Han Sans too thin at small sizes.
@@ -73,6 +73,7 @@ links into the user's AppData.
 which saves about 170 MB each. V8 in Chromium 107 aborts on the page protection this leads to; later V8 versions accept it.
 Tested by starting `WXWorkWeb.exe` alone: Tencent's file works without sharing and dies at once with sharing, the patched file
 works with sharing. The script looks for the instructions and stops the build unless it finds exactly one place.
+Replaced on 2026-12-25, see "no changes to WeCom's files" below. The page protection is a fault of Wine and does not depend on sharing.
 
 WeCom downloads new versions into its AppData (900 MB) and would install them over the program directory. That directory belongs to
 the package here, so the launcher puts a file in place of the download directory. New versions come with the package.
@@ -101,7 +102,7 @@ What the prefix lacked:
   meetings now load Microsoft's versions.
 - `WeMeetDir` in WeCom's registry key, which tells it where the meeting program is.
 - DPI awareness for `WeMail.exe`, `FlutterPlugins.exe` and `wwmapp.exe`, and `TrackDesktopDpi` = 0.
-- The two mail patches that keep a hidden 1x1 window from taking the focus. `patch-client.py` makes them.
+- The two mail patches that keep a hidden 1x1 window from taking the focus. `patch-client.py` made them until 2026-12-25.
 
 The missing drive files
 came from the test setup: the sandbox stored them in a directory that the file manager outside did not see.
@@ -119,7 +120,7 @@ Meetings, mail and documents work. Three reports were left:
   kept, because the drive may use it to recognize a downloaded file. Known limit: when a file is renamed, its hidden files keep the old name, as the
   visible ones did before.
   Verified with `tests/streams.c`: create, read, overwrite, attributes, delete, conversion of an old file, and that other names with a colon
-  are left alone. Later confirmed in WeCom.
+  are left alone. Later confirmed in WeCom. Done by Wine itself since 2026-12-25, see "no changes to WeCom's files" below.
 
 ### 2026-12-24, fourth login test
 
@@ -239,3 +240,21 @@ Impact: opening WeCom within 4 s after quitting takes that much longer. Two star
 
 Verified with `tests/restart.sh`, which starts the client without a login on a separate X server, 0, 1 and 3 s after closing it: before, the old session was used 3 of 3 times, now never. Two
 starts at once give one WeCom, and a start while it runs hands over. With a lock that is never released, the start hands over after 10 s.
+
+### 2026-12-25, no changes to WeCom's files
+
+Asked by the user: move the remaining fixes that belong to Wine into the patches. `patch-client.py` searched for certain instructions in `libcef.dll`, `WeMail.exe` and `qwindows.dll` and stopped
+the build when it did not find them, so any new version of WeCom could break the package. It is removed, and `wecom-streams.c` with it, which intercepted eight file functions in every process of Wine.
+
+Decision: three changes in Wine, described in "three workarounds replaced" in `2026-12-24-wine-ci-build.md`.
+
+Impact: the package contains WeCom's files as Tencent delivers them, and does not need Python to build. It needs the Wine of release `wine-12.0rc2-5` or later. Package `-6` was only
+tried, not published: it hid the drive's data in files with a leading dot, which are still visible when the file manager shows hidden files. Since `-7` the data is in extended attributes, see "streams in
+extended attributes" in `2026-12-24-wine-ci-build.md`.
+
+Verified with package `-6`: compared with `-5` only six files differ, `libcef.dll`, `WeMail.exe` and `qwindows.dll` (now identical to the ones in the installer), `libwecomshare.so`, `ntdll.so` and
+`winex11.so`. `tests/restart.sh` 8 of 8, also as an upgrade from `-5`. Six first starts with a new data directory each for `-5` and `-6`: all reached the login window, after 17 to 40 s with both.
+One earlier first start, with the Wine of `-5`, showed no window within 60 s. It did not happen again and is not explained.
+
+Verified with package `-7`: only `wineserver` and `ntdll.so` differ from `-6`; `tests/restart.sh` 8 of 8 as an upgrade from `-6`. Confirmed in WeCom: mail, web pages, and a download from the drive, whose seven values are in
+extended attributes with no other files beside it. Files from earlier versions stay where they are and keep working; the package does not move them.
