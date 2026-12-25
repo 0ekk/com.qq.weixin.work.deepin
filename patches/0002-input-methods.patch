@@ -1789,7 +1789,7 @@ index e1de83e3077c..faced298bf42 100644
  
      if (!(data = get_win_data( hwnd )) || !data->xic)
      {
-@@ -587,16 +823,44 @@ BOOL X11DRV_SetIMECompositionRect( HWND hwnd, RECT rect )
+@@ -587,16 +823,45 @@ BOOL X11DRV_SetIMECompositionRect( HWND hwnd, RECT rect )
          return FALSE;
      }
  
@@ -1837,9 +1837,10 @@ index e1de83e3077c..faced298bf42 100644
 +{
 +    POINT point = form->ptCurrentPos;
 +
-+    /* Position preedit uses the spot to render text; only callback preedit leaves it to the app. */
-+    if (!(input_style & XIMPreeditCallbacks)) return FALSE;
++    if (!(input_style & (XIMPreeditPosition | XIMPreeditCallbacks))) return FALSE;
 +    if (form->dwStyle == CFS_EXCLUDE) point.y = form->rcArea.bottom;
 +    else if (form->dwStyle != CFS_CANDIDATEPOS) return FALSE;
-+    return xim_set_spot_location( hwnd, point );
++    /* Position preedit uses the spot to render text, so a composition position has to replace this one.
++     * Chromium supplies nothing else: its system caret stays hidden. */
++    return xim_set_spot_location( hwnd, point ) && (input_style & XIMPreeditCallbacks);
  }

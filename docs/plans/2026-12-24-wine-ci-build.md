@@ -137,6 +137,29 @@ The Actions build (51704795006, release `wine-12.0rc2-2`) differs from build 1 o
 test 2 of 2, caption test 7 of 7, 40 of 40 menus. In WeCom, with package release 2: the user reports that everything works, 8 web pages were closed in the first 7 minutes, and WeCom's own monitor recorded no hang. The colour mode
 had been stored before the upgrade, so a restart from within WeCom is not in the logs of that session.
 
+### 2026-12-25, candidate window in web pages
+
+Reported: in WeCom Docs the candidate window of the Chinese input method stayed in the upper left corner of the window. The chat input was right.
+
+Two faults, and each one alone is enough for this:
+
+1. Chromium used the Text Services Framework, which does not pass on positions in Wine. That is changed in the client, see "input methods in web pages" in
+   `2026-12-24-wecom5-package.md`.
+2. With IMM32, Chromium only calls `ImmSetCandidateWindow` and moves a caret that it never shows. fcitx5 draws the typed letters itself unless "Use On The Spot Style" is set. For such
+   input methods (`XIMPreeditPosition`) the driver ignored candidate positions, because the position then belongs to the text. A hidden caret is ignored as well, so nothing was sent.
+
+Fix in `0002`: the driver sends the candidate position in this case too, but reports that it does not settle the matter. A caret or composition position that an ordinary editor sets therefore
+still replaces it, also when an old candidate position is left in the input context.
+
+Impact: programs that set both, such as Qt, now get the candidate window below the line instead of on top of it.
+
+Verified with `tests/ime.sh`: it types into six kinds of windows and into a page in WeCom's own `libcef.dll`, on a separate X server with its own fcitx5, in both styles of fcitx5: 13 of 13 right,
+with the installed version 9 of 13. Freeze test 3 of 3. In WeCom the user confirmed it. While they typed, WeCom sent 110 positions from two windows; before, the window of the document
+had sent none.
+
+Lesson: a first version had only the second fix and changed nothing for the user. The test window had copied what Chromium does with IMM32, but the real page did not use IMM32. A recording of
+the X requests of the real program showed that within a minute.
+
 ### 2026-12-25, one commit and a new name
 
 Decision by the user: the project is called `wecom-linux` and its history starts with one commit. The package keeps the name `wine-wecom`, so nothing changes on installed systems.
