@@ -1,0 +1,133 @@
+diff --git a/server/process.c b/server/process.c
+index a86d588259d3..4697f2623862 100644
+--- a/server/process.c
++++ b/server/process.c
+@@ -888,6 +888,8 @@ restart:
+         kill_thread( thread, 1 );
+         goto restart;
+     }
++    /* killing the others may have killed the caller too */
++    if (skip && skip == current && skip->process == process) thread_cancel_calls( skip );
+     release_object( process );
+ }
+ 
+@@ -1475,8 +1477,13 @@ DECL_HANDLER(terminate_process)
+     }
+ 
+     terminate_process( process, current, exit_code );
+-    reply->self = (current->process == process);
+-    if (reply->self) reply->exit_code = current->exit_code;
++    /* Closing the target's handles may also terminate the caller, e.g. via a
++     * kill-on-close job. The dispatcher skips the reply if current is gone. */
++    if (current)
++    {
++        reply->self = (current->process == process);
++        if (reply->self) reply->exit_code = current->exit_code;
++    }
+     release_object( process );
+ }
+ 
+diff --git a/server/thread.c b/server/thread.c
+index 861433f992d8..db0541b4cf97 100644
+--- a/server/thread.c
++++ b/server/thread.c
+@@ -383,6 +383,7 @@ static inline void init_thread_structure( struct thread *thread )
+     list_init( &thread->mutex_list );
+     list_init( &thread->d3dkmt_mutexes );
+     list_init( &thread->system_apc );
++    list_init( &thread->running_apc );
+     list_init( &thread->user_apc );
+     list_init( &thread->kernel_object );
+ 
+@@ -568,6 +569,7 @@ static void cleanup_thread( struct thread *thread )
+         thread->context = NULL;
+     }
+     clear_apc_queue( &thread->system_apc );
++    clear_apc_queue( &thread->running_apc );  /* their callers would wait forever */
+     clear_apc_queue( &thread->user_apc );
+     free( thread->req_data );
+     free( thread->reply_data );
+@@ -1490,6 +1492,21 @@ void thread_cancel_apc( struct thread *thread, struct object *owner, enum apc_ty
+     }
+ }
+ 
++/* cancel the system APCs that other processes have queued to a thread, they get STATUS_PROCESS_IS_TERMINATING when they try again */
++void thread_cancel_calls( struct thread *thread )
++{
++    struct thread_apc *apc, *next;
++
++    LIST_FOR_EACH_ENTRY_SAFE( apc, next, &thread->system_apc, struct thread_apc, entry )
++    {
++        if (!apc->caller) continue;
++        list_remove( &apc->entry );
++        apc->executed = 1;
++        signal_sync( apc->sync );
++        release_object( apc );
++    }
++}
++
+ /* remove the head apc from the queue; the returned object must be released by the caller */
+ static struct thread_apc *thread_dequeue_apc( struct thread *thread, int system )
+ {
+@@ -1988,6 +2005,11 @@ DECL_HANDLER(select)
+         if (!(apc = (struct thread_apc *)get_handle_obj( current->process, req->prev_apc,
+                                                          0, &thread_apc_ops ))) return;
+         apc->result = *result;
++        if (!apc->executed)
++        {
++            list_remove( &apc->entry );
++            release_object( apc );
++        }
+         apc->executed = 1;
+         if (apc->result.type == APC_CREATE_THREAD)  /* transfer the handle to the caller process */
+         {
+@@ -2016,13 +2038,14 @@ DECL_HANDLER(select)
+         if ((reply->apc_handle = alloc_handle( current->process, apc, SYNCHRONIZE, 0 )))
+         {
+             set_reply_data( &apc->call, sizeof(apc->call) );
++            list_add_tail( &current->running_apc, &apc->entry );
+         }
+         else
+         {
+             apc->executed = 1;
+             signal_sync( apc->sync );
++            release_object( apc );
+         }
+-        release_object( apc );
+     }
+     else if (reply->signaled && get_reply_max_size() >= sizeof(union apc_call) + sizeof(struct context_data) &&
+              current->context && current->suspend_cookie == req->cookie)
+@@ -2149,7 +2172,12 @@ DECL_HANDLER(queue_apc)
+     else if (process)
+     {
+         reply->self = (process == current->process);
+-        if (!reply->self)
++        if (!reply->self && process->is_terminating)
++        {
++            /* a killed thread can hold a lock that the last one would need to execute the call */
++            set_error( STATUS_PROCESS_IS_TERMINATING );
++        }
++        else if (!reply->self)
+         {
+             obj_handle_t handle = alloc_handle( current->process, apc, SYNCHRONIZE, 0 );
+             if (handle)
+diff --git a/server/thread.h b/server/thread.h
+index 9732824df1f7..436bd006156a 100644
+--- a/server/thread.h
++++ b/server/thread.h
+@@ -72,6 +72,7 @@ struct thread
+     struct msg_queue      *queue;         /* message queue */
+     struct thread_wait    *wait;          /* current wait condition if sleeping */
+     struct list            system_apc;    /* queue of system async procedure calls */
++    struct list            running_apc;   /* system async procedure calls being executed by the client */
+     struct list            user_apc;      /* queue of user async procedure calls */
+     struct inflight_fd     inflight[MAX_INFLIGHT_FDS];  /* fds currently in flight */
+     struct inflight_port   inflight_ports[MAX_INFLIGHT_PORTS];  /* mach ports currently in flight */
+@@ -135,6 +136,7 @@ extern void remove_queue( struct object *obj, struct wait_queue_entry *entry );
+ extern void kill_thread( struct thread *thread, int violent_death );
+ extern void wake_up( struct object *obj, int max );
+ extern int thread_queue_apc( struct process *process, struct thread *thread, struct object *owner, const union apc_call *call_data );
++extern void thread_cancel_calls( struct thread *thread );
+ extern void thread_cancel_apc( struct thread *thread, struct object *owner, enum apc_type type );
+ extern int thread_add_inflight_fd( struct thread *thread, int client, int server );
+ extern int thread_get_inflight_fd( struct thread *thread, int client );

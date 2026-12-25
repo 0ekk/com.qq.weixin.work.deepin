@@ -1,0 +1,146 @@
+# Building Wine for WeCom 5 on GitHub Actions
+
+Date: 2026-12-24. Status: done. WeCom 5.0.13 runs on the Actions build, release `wine-12.0rc2-2`.
+
+## Problem
+
+WeCom 5.0.13 does not work well on a plain Wine: input methods, the notification area, window frames and embedded web pages need changes to Wine. The goals are:
+
+- every build runs on GitHub Actions from public sources;
+- the patches are in this repository and can be changed anywhere;
+- nobody has to trust a binary that was built on somebody's machine.
+
+## Design
+
+Stages of the whole project: (1) Wine, (2) the Windows prefix (runtimes, fonts, registry), (3) the WeCom client, (4) launcher and fixes, (5) packages. This document covers stage 1.
+
+- `patches/`: 13 patches for Wine 12.0-rc2 and one for the private libX11. `patches/README.md` lists the changes made here.
+- `ci/prepare-source.sh`: fetches Wine by commit ID (GitHub mirror, then WineHQ GitLab), applies the patches and writes the source archive that the LGPL asks
+  for. Fetches libX11 from the Ubuntu snapshot service.
+- `ci/Dockerfile`, `ci/build-wine.sh`: the build, in a container without network. Base image and package versions are pinned.
+- `.github/workflows/wine.yml`: builds after each push that changes one of these, or by hand.
+
+## Decisions
+
+- **Faults in Wine are fixed in the patches.** A fix outside of Wine has to undo Wine's work from a second X connection. The workarounds in the shim (`clip_caption` and
+  `wecom-caption.c`) are to move into the patches later; they stayed outside for the first package, because the user had tested them as they are.
+- **A missing optional library fails the build.** Without CUPS, SDL2, unixODBC, Xxf86vm or Valgrind the build succeeds but lacks functions, for example printing.
+  `ci/build-wine.sh` therefore requires CUPS and Xxf86vm.
+- **No redistribution of WeCom, Microsoft runtimes or fonts.** They are downloaded from the vendors on the user's machine. Artifacts and releases of a public
+  repository are public.
+
+Impact: moving to a newer Wine is our work. The patches add about 9,300 lines. Their licence is LGPL-2.1-or-later.
+
+## Limits
+
+- GitHub runs `workflow_dispatch` only from the default branch.
+- A standard runner for public repositories has 4 CPUs, 16 GB RAM and 6 hours per job. A run takes about 40 minutes and leaves 80 GB of disk free.
+- Tencent's installer cannot be mirrored here. If Tencent removes a version, only a private copy helps.
+
+## Implementation record
+
+Commits before 2026-12-25 are not in the history of this repository any more: it was reduced to one commit when the project was renamed to `wecom-linux`.
+
+### 2026-12-24, stage 1
+
+- Official Wine commit a2dbe4e6354d plus the patches gives the same source tree on every machine; `ci/prepare-source.sh` prints its ID. Without patches the tree equals that of the
+  official commit. If the first mirror fails, the second one is used.
+- Two Actions runs were compared with an independent build of the same source: 11 of the 12 Linux files identical, `libX11.so.6` differs because it contains the build directory. The PE files
+  differ only in the link time, the build ID and debug data.
+- WeCom 5.0.13 was started on this build: it logs in, the main window appears, no crashes.
+
+Finding for stage 2: Wine compares the modification time of `share/wine/wine.inf` with `.update-timestamp` in the prefix. The archive sets all times to 2026-01-01, so the first start
+updated an existing prefix and stopped at the "install Mono" dialog. The launcher has to do the update itself and suppress that dialog.
+
+### 2026-12-24, input shape of menus
+
+Entries of the menus above WeCom's chat input could not be clicked. A recording of the X11 windows showed a 160x128 menu whose frame
+window had an input shape of 160x2. The menu is created 160x4 large, unfolds, and then gets a new region with rounded corners. The
+frame's input shape is made of the size, input shape and bounding shape of the windows inside, but a new bounding shape did not
+compute it again. `0012` now does so after each change of the bounding shape and of the size (`sync_frame_input`).
+
+Two earlier versions were wrong. The first blamed the new surface that a growing window gets and was pushed without a test of the
+binary. The second covered the size only: it repaired an imitation of the menu that had no region, but not WeCom's menu. The lesson: a
+reproduction counts only when it shows the same numbers as the recording of the real program.
+
+The driver can be built alone in a few seconds, so test a patch that way before starting the long build: unpack
+`wine-source.tar.zst`, run `configure --enable-win64 --without-mingw --disable-tests`, then
+`make dlls/winex11.drv/winex11.so`, and put the file into a copy of the runtime.
+
+Verified in a hidden KWin session with popups that unfold. Number of runs that ended with a too small input shape:
+
+| Driver | Per-pixel alpha, no region | Rounded region |
+| --- | --- | --- |
+| Without the fix | 23 of 60 | not run |
+| First version | 22 of 60 | not run |
+| Second version | 0 of 60 | 26 of 36 |
+| Third version | 0 of 30 | 0 of 72 |
+
+All 48 variants with a managed window are right. In the client without a login, on Xvfb, the settings menu and a drop-down list react to
+real clicks. The user confirmed on the real desktop that the entries of the menus above the chat input work.
+
+The third version could freeze the whole program. The user opened WeCom's browser window and WeCom hung twice, the new window invisible
+(opacity 0) in front of everything. Cause: a thread without windows can draw into a window of another thread and flush its surface. The patch then
+computed the frame's input shape in that thread. For a resizable frame this asks `is_net_supported()`, which reads the thread's
+`x11drv_thread_data`, a null pointer there. Wine turns such a crash in a system call into an error code, but the locks of the surface and of the window
+data stayed taken, and every other thread waited for them. Menus are not resizable, so the menu tests could not show it.
+
+Decision: `sync_frame_input()` computes only in a thread that has this data. Otherwise it posts `WM_X11DRV_CONFIGURE_OWNED_FRAME` with a
+parameter to the thread of the window, which then computes it.
+
+Verified with `tests/wine-hangtest.c` (six threads, two of them without windows, draw while 400 resizable windows open and close, in a hidden KWin session): the third version
+hung in 9 of 9 runs before the tenth window. In the run examined for it, a thread without windows owned both locks. The fixed driver finished 4 of 4 runs. The menu test is still
+right in 46 of 46 runs. With the fixed driver the user opened the window again and nothing froze.
+
+### 2026-12-25, menus moved out of their frame
+
+Found by the menu test: in about 1 of 9 runs of one variant (plain popup, activated, one jump in size) the input shape of the menu's frame was
+160x128 at 200,200 instead of 0,0, so no click could reach the menu. The driver used until then had the same fault.
+
+Cause, recorded with the X RECORD extension: `window_set_managed` in the patch marks the popup as managed because it was activated, then calls
+`sync_owned_frame`, which decides again, without the activation, and takes the mark away. The body is mapped without a frame and KWin manages it. The next change of the window
+makes the frame and moves the body into it. KWin lets go of the body at the same time and moves it to its place on the screen, 200,200, which is outside of the frame by
+then. Mostly our next request comes later and repairs that, sometimes not. With other timing the menu stayed 4 pixels high or did not appear at all.
+
+Fix in `0012`: `sync_owned_frame` keeps a window managed that already is. The body is in its frame before anything is mapped, so KWin never manages it.
+
+Verified with `tests/wine-menutest.c` in a hidden KWin session: 60 of 60 runs of the bad variant right, before 3 of 40 wrong in the same setup. 137 of the 144 variants once and the
+last 8 variants repeatedly: no wrong shape. Missing menus: 4 of 48 runs with the old driver, 0 of 168 with the fixed one. One earlier series with the fixed driver had 5 runs
+without a record; it ran next to leftovers of a series that had been stopped by its time limit, which is the assumed reason. Freeze test 2 of 2 and caption test 7 of 7 (Xvfb
+and KWin). Later confirmed with the Actions build and in WeCom.
+
+### 2026-12-25, calls into a process that ends
+
+Reported with the first installed package: after switching to dark mode and choosing to restart, WeCom hung; the drive file window opened from the chat input was
+empty. Both had one cause, two minutes earlier, when a document was closed.
+
+Cause: a fault of Wine itself, not of the patches for WeCom. `DuplicateHandle` with `DUPLICATE_CLOSE_SOURCE` on another process, and a few other calls, are executed by a thread of that
+process: wineserver hands it a system APC and the caller waits without a limit. Chromium's browser process makes this call for its renderers all the time, also while they end.
+Two cases never woke the caller:
+
+1. The thread was killed after it had taken the APC and before it had reported the result. Nobody marked the APC as done.
+2. A process ended itself with `TerminateProcess`. One of its killed threads held `fd_cache_mutex`. The remaining thread was then given an APC that needs this lock. It
+   blocked, with signals blocked, and the process did not end either.
+
+The I/O thread of `WXWorkWeb.exe` hung in case 1. Its main thread waited for the GPU process, whose data lay unread in the pipe. `WeMail.exe` waited for
+the main thread to destroy a window, and `WXWork.exe` waited for `WeMail.exe` when it closed its own windows for the restart.
+
+Fix in `0013`: a thread keeps a list of the APCs it is executing, and they are completed as "not run" when it dies. A process that is terminating gets no new calls, and calls that
+are still queued to its last thread are cancelled. The callers get `STATUS_PROCESS_IS_TERMINATING`, as on Windows.
+
+Decision: `TerminateThread` on a thread that holds `fd_cache_mutex`, and `ExitProcess` while another thread holds it, can still leave a process that does not end. The callers no
+longer depend on it, and it has not been observed.
+
+Verified with `tests/wine-apctest.c`, a process that keeps duplicating handles out of children that terminate themselves. Before: a hang within the first 10 children in 15 of 15 runs.
+With only case 1 fixed: a hang after 0 to 47 children. With both: 2,500 children and 4.5 million calls without a hang. Freeze test 2 of 2, and the client starts to its login window.
+The Actions build (51704795006, release `wine-12.0rc2-2`) differs from build 1 only in `wineserver` and in the time stamps of the DLLs. It passed the same tests: 1,500 children, freeze
+test 2 of 2, caption test 7 of 7, 40 of 40 menus. In WeCom, with package release 2: the user reports that everything works, 8 web pages were closed in the first 7 minutes, and WeCom's own monitor recorded no hang. The colour mode
+had been stored before the upgrade, so a restart from within WeCom is not in the logs of that session.
+
+### 2026-12-25, one commit and a new name
+
+Decision by the user: the project is called `wecom-linux` and its history starts with one commit. The package keeps the name `wine-wecom`, so nothing changes on installed systems.
+
+- The package on Deepin Wine (WeCom 4.1.32) is on the branch `4.1.32.6005`, with a history of its own. The deb it needs is in the pre-release of the same name.
+- The tags of the Wine releases point to the first commit. The exact source of each build is `wine-source.tar.zst` in its release.
+- GitHub redirects the old address of the repository, also for downloads from releases. This ends if a new repository gets the old name, so do not create `deepin-wine-wecom` again.

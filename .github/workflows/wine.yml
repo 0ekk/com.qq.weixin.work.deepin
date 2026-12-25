@@ -1,0 +1,41 @@
+name: wine
+
+# workflow_dispatch only works once this file is on the default branch.
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/wine.yml', 'ci/**', 'licenses/**', 'patches/**', '!patches/README.md']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: wine-${{ github.ref }}
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: ci/prepare-source.sh work
+      - run: docker build -t wine-build ci
+      - run: >
+          docker run --rm --network none --user "$(id -u):$(id -g)" -e HOME=/tmp
+          -v "$PWD:/repo:ro" -v "$PWD/work:/work"
+          wine-build bash /repo/ci/build-wine.sh /work
+      - run: |
+          set -o pipefail
+          tar -C work --sort=name --mtime='2026-01-01 00:00:00 UTC' --owner=0 --group=0 --numeric-owner -c wine | zstd -q -T0 -15 -o work/dist/wine-runtime.tar.zst
+          cd work/dist && sha256sum -- * | tee SHA256SUMS
+          df -h /
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: wine
+          path: work/dist
+          compression-level: 0
+          retention-days: 14
+          if-no-files-found: error

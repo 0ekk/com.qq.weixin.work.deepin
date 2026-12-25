@@ -1,0 +1,5 @@
+__pycache__/
+/work/
+# Core dumps contain the environment of the crashed process, including its secrets.
+core
+core.[0-9]*
