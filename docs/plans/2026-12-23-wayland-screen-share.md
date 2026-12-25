@@ -76,7 +76,7 @@ Sharing the screen in WeCom's built-in meeting showed viewers a black picture on
 - **Xwayland scale.** What was cut: converting portal coordinates to X coordinates. Why: they are equal at scale 1,
   the only setup tested. Risk: with another Xwayland scale the picture is offset or has the wrong
   size. Replacement: scale stream position and size to the matching XRandR output. Marked in `wecom-share-helper`.
-- **Upstream bug.** The `XShapeCombineRectangles` hook can go once Xwayland keeps the window contents.
+- **Upstream bug**, settled 2026-12-26. The `XShapeCombineRectangles` hook is gone. Xwayland 26.1.0 still loses the contents, but Wine 12 no longer empties the shape of a transparent window.
 
 ## Implementation record
 
@@ -105,3 +105,11 @@ Sharing the screen in WeCom's built-in meeting showed viewers a black picture on
 
 Not verified: a real meeting after that install, compositors other than KWin, Xwayland scale other than 1,
 WeCom's screenshot tool.
+
+2026-12-26, the toolbar repair removed. `tests/toolbar.sh` repeats the toolbar pattern of 2026-12-23 and looks at the picture that KWin shows:
+
+- Wine 12 without the shim: complete in 15 of 15 rounds, for six kinds of windows (with and without owner, activation, entry in the task bar and caption). Wine set no empty shape while the window was transparent.
+- A plain X program that does what the old Wine did: complete in 0 of 15 rounds. So the test does see the fault, and it is still in Xwayland.
+- Reading the X window instead of the screen does not show the fault: the X server keeps the contents.
+
+Confirmed by the user the same day in a real meeting with package `-8`: the toolbar is complete.

@@ -21,8 +21,7 @@ ID that every user then shares.
 4. **Fonts**: from the distribution's packages (Source Han Sans CN and Serif CN), not bundled. Documents use Microsoft's fonts
    when the system has them, otherwise Liberation and Carlito, which have the same widths.
 5. **Our fixes**: faults of Wine are fixed in the patches. These stay outside Wine:
-   - Screen sharing and window corners: the preloaded shim. The title bar's clip follows the body's shape. Wine sets
-     that shape on two X connections, so both are followed.
+   - Screen sharing: the preloaded shim.
    - Font weight: `FREETYPE_PROPERTIES=cff:no-stem-darkening=0`. FreeType draws Source Han Sans too thin at small sizes.
    - Font names: the UI and the chat input use Source Han Sans; pages and WeCom Docs keep the fonts a document asks for.
      SimSun maps to the list ["AA Page Song", "Source Han Sans CN"], and "AA Page Song" is itself replaced by Source Han
@@ -258,3 +257,15 @@ One earlier first start, with the Wine of `-5`, showed no window within 60 s. It
 
 Verified with package `-7`: only `wineserver` and `ntdll.so` differ from `-6`; `tests/restart.sh` 8 of 8 as an upgrade from `-6`. Confirmed in WeCom: mail, web pages, and a download from the drive, whose seven values are in
 extended attributes with no other files beside it. Files from earlier versions stay where they are and keep working; the package does not move them.
+
+### 2026-12-26, the preloaded library only shares the screen
+
+The repairs of title strips and corners are in Wine now, see "title strips and corners" in `2026-12-24-wine-ci-build.md`. `wecom-caption.c` and the code for the corners in `wecom-share-shim.c` are gone, and so is the
+repair of the sharing toolbar, which Wine 12 does not need (see `2026-12-23-wayland-screen-share.md`). What is left serves the picture of the screen and the position of the pointer.
+
+Impact: needs the Wine of release `wine-12.0rc2-7` or later. The package depends on `libxdamage` instead of `libxcb`.
+
+Verified: screen reads and the pointer position with the helper's test picture are the same as with the library of `-7`.
+
+Verified with package `-8`: compared with `-7` only `winex11.so`, `libwecomshare.so` and a comment in the start script differ; the upgrade test from `-7` passed 8 of 8. Confirmed by the user in WeCom: the tabs of the
+workbench, the corners, and the toolbar while sharing the screen in a meeting.
