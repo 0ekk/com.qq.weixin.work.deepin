@@ -155,7 +155,8 @@ Impact: programs that set both, such as Qt, now get the candidate window below t
 
 Verified with `tests/ime.sh`: it types into six kinds of windows and into a page in WeCom's own `libcef.dll`, on a separate X server with its own fcitx5, in both styles of fcitx5: 13 of 13 right,
 with the installed version 9 of 13. Freeze test 3 of 3. In WeCom the user confirmed it. While they typed, WeCom sent 110 positions from two windows; before, the window of the document
-had sent none.
+had sent none. The Actions build (51737662492, release `wine-12.0rc2-3`) differs from build 2 only in `winex11.so` and in time stamps, and passed the same test, the freeze test 2 of 2 and
+500 processes of `tests/wine-apctest.c`. The caption and menu tests were not repeated, because `window.c` is unchanged.
 
 Lesson: a first version had only the second fix and changed nothing for the user. The test window had copied what Chromium does with IMM32, but the real page did not use IMM32. A recording of
 the X requests of the real program showed that within a minute.

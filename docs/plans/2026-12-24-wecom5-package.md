@@ -210,3 +210,16 @@ Limit: `InstMsiA.exe` comes from web.archive.org only, which answered 1 of 9 tes
 published here, because it belongs to Microsoft. The README tells users to try again.
 
 Verified: a build from the files of the AUR repository with all sources downloaded again has the same content as the installed package that the user confirmed.
+
+### 2026-12-25, input methods in web pages
+
+Reported: the candidate window stayed in the upper left corner of WeCom Docs. The start script had passed `--disable-features=TSFImeSupport` to WeCom, so that Chromium talks to
+input methods through IMM32. The option reached `WXWorkWeb.exe`, but this program then sets `--disable-features=AutofillAddressProfileSavePrompt`, and Chromium keeps only the last
+one. Its child processes show the list that is in effect: without `TSFImeSupport`.
+
+Decision: `patch-client.py` changes the default of this feature in `libcef.dll` (one byte), and the start script no longer passes the option. Rejected: replacing the text in `WXWorkWeb.exe`, which
+would switch the other feature on again; and passing positions on in Wine's own TSF, which is much more code for the same result.
+
+Impact: applies to all web pages of WeCom, also mail. It needs the Wine of release `wine-12.0rc2-3`: with only one of the two changes the candidate window stays in the corner.
+
+Verified with `tests/ime.sh`, which types into a page in this `libcef.dll`; see "candidate window in web pages" in `2026-12-24-wine-ci-build.md`. The user confirmed it in WeCom.
